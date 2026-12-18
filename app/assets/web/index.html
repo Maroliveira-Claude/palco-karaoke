@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07060f">
+  <title>Palco Karaokê</title>
+  <link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+  <div id="bg"></div>
+
+  <section class="screen" id="home"></section>
+  <section class="screen" id="search"></section>
+  <section class="screen" id="library"></section>
+  <section class="screen" id="ranking"></section>
+  <section class="screen" id="profiles"></section>
+  <section class="screen" id="settings"></section>
+  <section class="screen" id="connect"></section>
+  <section class="screen" id="import"></section>
+  <section class="screen" id="wizard"></section>
+  <section class="screen" id="queue"></section>
+
+  <section class="screen" id="player">
+    <div class="viz-bg"></div>
+    <canvas id="viz"></canvas>
+    <video id="video" playsinline preload="auto"></video>
+    <div class="audio-title"><div class="t" id="aTitle"></div><div class="a" id="aArtist"></div></div>
+    <div class="video-dim"></div>
+    <div class="lyrics hidden" id="lyrics">
+      <div class="ly-info"></div>
+      <div class="ly-dots"></div>
+      <div class="ly-line ly-a empty" data-base="ly-a"></div>
+      <div class="ly-line ly-b empty" data-base="ly-b"></div>
+    </div>
+    <div class="p-top">
+      <span class="avatar" id="pAvatar"></span>
+      <div class="now">
+        <div class="t ellipsis" id="pTitle"></div>
+        <div class="s ellipsis" id="pSinger"></div>
+      </div>
+      <span class="live">AO VIVO</span>
+    </div>
+    <div class="next-banner" id="nextBanner"></div>
+    <div class="p-qr left" id="qrLeft"><b>📋 Pedir música</b><div class="qr" id="qrL"></div><small>Entre na fila</small></div>
+    <div class="p-qr right" id="qrRight"><b>❤️ Reações</b><div class="qr" id="qrR"></div><small>Aplauda e vote</small></div>
+    <div id="emoji-layer"></div>
+    <div class="p-controls" id="pControls">
+      <div class="p-progress"><span id="pCur">0:00</span><div class="bar"><i id="pBar"></i></div><span id="pDur">0:00</span></div>
+      <div class="p-buttons" id="pButtons"></div>
+    </div>
+  </section>
+
+  <section class="screen center-stage" id="intro"></section>
+  <section class="screen center-stage" id="score"></section>
+
+  <div id="modals"></div>
+  <div id="toast"></div>
+
+  <script src="/web/qrcode.js"></script>
+  <script src="/web/nav.js"></script>
+  <script src="/web/lyrics.js"></script>
+  <script src="/web/audio.js"></script>
+  <script src="/web/app.js"></script>
+</body>
+</html>

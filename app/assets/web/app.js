@@ -1,0 +1,1696 @@
+/* Palco Karaokê — aplicativo principal */
+(function () {
+  'use strict';
+
+  // ================================================================== utilidades
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const params = new URLSearchParams(location.search);
+  const IS_TV = params.get('device') === 'tv';
+  const NATIVE = window.PalcoNative || null;
+  const rid = () => Math.random().toString(36).slice(2, 10);
+
+  function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function artStyle(key) {
+    const h = hash(key || 'x'), a = h % 360, b = (a + 40 + (h >> 9) % 80) % 360;
+    return 'background:linear-gradient(135deg,hsl(' + a + ',70%,42%),hsl(' + b + ',75%,30%))';
+  }
+  function initials(t) {
+    const w = String(t || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).filter(Boolean);
+    return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
+  }
+  function fmtTime(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function fmtDate(ts) { const d = new Date(ts); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function debounce(fn, ms) { let t; return function () { const a = arguments; clearTimeout(t); t = setTimeout(() => fn.apply(null, a), ms); }; }
+
+  let toastTimer;
+  function toast(msg, ms) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms || 2600);
+  }
+
+  function qrImg(text) {
+    if (!text || !window.qrcode) return '';
+    try {
+      const q = qrcode(0, 'M');
+      q.addData(text);
+      q.make();
+      return '<img alt="QR Code" src="' + q.createDataURL(6, 0) + '">';
+    } catch (e) { return ''; }
+  }
+
+  // ================================================================== API local
+  const api = {
+    async get(path) {
+      const r = await fetch(path, { cache: 'no-store' });
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; try { e.body = await r.json(); } catch (x) {} throw e; }
+      return r.json();
+    },
+    async text(path) {
+      const r = await fetch(path, { cache: 'no-store' });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const t = await r.text();
+      return t === '' && r.headers.get('X-Palco-Missing') ? null : t;
+    },
+    async post(path, body) {
+      const r = await fetch(path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().catch(() => ({}));
+    }
+  };
+
+  const store = {
+    async load(name, def) {
+      try {
+        const t = await api.text('/api/data/' + name);
+        return t == null ? def : JSON.parse(t);
+      } catch (e) { return def; }
+    },
+    saveNow(name, obj) { return api.post('/api/data/' + name, JSON.stringify(obj)).catch((e) => console.warn('falha ao salvar', name, e)); },
+    timers: {},
+    save(name, getter) {
+      clearTimeout(this.timers[name]);
+      this.timers[name] = setTimeout(() => this.saveNow(name, getter()), 400);
+    },
+    loadText(name) { return api.text('/api/data/' + name).catch(() => null); },
+    saveText(name, text) { return fetch('/api/data/' + name, { method: 'POST', body: text }); },
+    del(name) { return fetch('/api/data/' + name, { method: 'DELETE' }); }
+  };
+
+  // ================================================================== estado
+  const DEFAULTS = {
+    askSinger: true,
+    showQr: true,
+    showScore: true,
+    scoreMode: 'surpresa',     // surpresa | plateia | off  (quando não há microfone)
+    useMic: false,
+    autoLyrics: true,
+    vocalDefault: 0.1,
+    introSecs: 8,
+    autoNext: true,
+    lyricsDelay: 0
+  };
+  const COLORS = ['#7c3aed', '#db2777', '#f59e0b', '#10b981', '#0ea5e9', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316', '#64748b'];
+  const EMOJIS = ['🎤', '😎', '🦄', '🐱', '🐶', '🦊', '🐼', '🐸', '🌟', '🔥', '🎸', '🎧', '👑', '💃', '🕺', '🤠', '👽', '🤖', '🐯', '🦁', '🐵', '🍀', '🌈', '⚡', '🌻', '🍉', '🐙', '🦋'];
+  const GUEST = { id: 'guest', name: 'Convidado', emoji: '🎤', color: '#6d28d9' };
+
+  const S = {
+    settings: Object.assign({}, DEFAULTS),
+    profiles: [],
+    meta: {},
+    ranking: [],
+    history: [],
+    songs: [],
+    byId: new Map(),
+    queue: [],
+    now: null,
+    perf: null,
+    info: { ips: [], remote: null },
+    lastSinger: 'guest',
+    lastScore: null,
+    libLoaded: false
+  };
+
+  const saveSettings = () => store.save('settings', () => S.settings);
+  const saveProfiles = () => store.save('profiles', () => S.profiles);
+  const saveMeta = () => store.save('meta', () => S.meta);
+  const saveRanking = () => store.save('ranking', () => S.ranking);
+  const saveHistory = () => store.save('history', () => S.history);
+  const saveQueue = () => store.save('queue', () => S.queue);
+
+  function profileById(id) { return S.profiles.find((p) => p.id === id) || (id === 'guest' ? GUEST : null); }
+  function profileOf(item) { return profileById(item.pid) || item.singer || GUEST; }
+
+  // ================================================================== músicas
+  const KARA_RE = /karaok|kara[oô]que|\bkara\b|playback|instrumental|sem voz|minus ?one|backing track|\bkj\b|videok[eê]/i;
+  const JUNK_RE = /[\(\[][^\)\]]*(karaok|official|oficial|clipe|video|vídeo|lyric|letra|audio|áudio|hd|4k|1080p|720p|remaster|ao vivo|live|visualizer|versão|version)[^\)\]]*[\)\]]/gi;
+
+  function parseName(file) {
+    let n = file.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+    n = n.replace(JUNK_RE, ' ').replace(/\b(karaok[eê]|karaoke version|videoke)\b/gi, ' ').replace(/\s{2,}/g, ' ').trim();
+    let code = '';
+    const m = n.match(/^\s*(\d{3,6})\s*[-–.)]?\s+(.+)$/) || n.match(/^(.+?)\s*[-–]\s*(\d{3,6})\s*$/);
+    if (m) {
+      if (/^\d/.test(m[1])) { code = m[1]; n = m[2]; } else { code = m[2]; n = m[1]; }
+    }
+    let artist = '', title = n;
+    const parts = n.split(/\s+[-–—|]\s+|\s[-–]\s?|\s?[-–]\s/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length >= 2) { artist = parts[0]; title = parts.slice(1).join(' - '); }
+    title = title.replace(/^["'“]|["'”]$/g, '').trim() || n;
+    return { code, artist, title };
+  }
+
+  function buildSong(raw) {
+    const m = S.meta[raw.id] || {};
+    const p = parseName(raw.file);
+    const s = Object.assign({}, raw);
+    s.title = m.title || p.title;
+    s.artist = m.artist != null ? m.artist : p.artist;
+    s.code = m.code != null ? m.code : p.code;
+    s.kind = m.kind || (KARA_RE.test(raw.file) || KARA_RE.test(raw.folder) ? 'karaoke' : 'music');
+    s.lyr = m.lyr || (raw.lrc ? 'sidecar' : null);
+    s.fav = !!m.fav;
+    s.plays = m.plays || 0;
+    s.last = m.last || 0;
+    s.dur = m.dur || 0;
+    s.search = norm([s.title, s.artist, s.code, raw.folder, raw.file].join(' '));
+    return s;
+  }
+
+  function rebuildSongs(rawList) {
+    if (rawList) S.raw = rawList;
+    S.songs = (S.raw || []).map(buildSong);
+    S.songs.sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
+    S.byId = new Map(S.songs.map((s) => [s.id, s]));
+    publishLibrary();
+  }
+
+  function refreshSong(id) {
+    const raw = (S.raw || []).find((r) => r.id === id);
+    if (!raw) return;
+    const s = buildSong(raw);
+    const i = S.songs.findIndex((x) => x.id === id);
+    if (i >= 0) S.songs[i] = s;
+    S.byId.set(id, s);
+    publishLibraryDebounced();
+  }
+
+  function setMeta(id, patch) {
+    S.meta[id] = Object.assign({}, S.meta[id] || {}, patch);
+    saveMeta();
+    refreshSong(id);
+  }
+
+  async function loadLibrary(rescan) {
+    try {
+      const list = await api.get('/api/library' + (rescan ? '?rescan=1' : ''));
+      rebuildSongs(list);
+      S.libLoaded = true;
+    } catch (e) {
+      console.error(e);
+      toast('Não foi possível ler a biblioteca');
+    }
+  }
+
+  function kindPill(s) {
+    if (s.kind === 'karaoke') return '<span class="pill kara">🎤 Karaokê</span>';
+    if (s.lyr) return '<span class="pill magic">✨ Vira karaokê</span>';
+    return '<span class="pill nolyr">♪ Sem letra</span>';
+  }
+
+  function searchSongs(q, limit) {
+    q = norm(q).trim();
+    if (!q) return [];
+    const terms = q.split(/\s+/);
+    const out = [];
+    for (const s of S.songs) {
+      if (!terms.every((t) => s.search.indexOf(t) >= 0)) continue;
+      let score = 0;
+      const t = norm(s.title), a = norm(s.artist);
+      if (s.code && s.code === q) score += 1000;
+      if (t.startsWith(q)) score += 100;
+      if (a.startsWith(q)) score += 60;
+      if (t.indexOf(q) >= 0) score += 30;
+      score += Math.min(20, s.plays * 2);
+      out.push([score, s]);
+    }
+    out.sort((x, y) => y[0] - x[0]);
+    return out.slice(0, limit || 80).map((x) => x[1]);
+  }
+
+  // ================================================================== componentes
+  function songCard(s, extra) {
+    return '<button class="card" data-f data-song="' + esc(s.id) + '">' +
+      '<div class="art" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '<span class="note">♪</span>' +
+      '<span class="badge">' + kindPill(s) + '</span>' +
+      (s.code ? '<span class="code">' + esc(s.code) + '</span>' : '') +
+      (s.fav ? '<span class="fav">❤️</span>' : '') + '</div>' +
+      '<div class="meta"><div class="t ellipsis">' + esc(s.title) + '</div><div class="a ellipsis">' + esc(s.artist || s.folder || '—') + (extra ? ' · ' + extra : '') + '</div></div></button>';
+  }
+
+  function resultItem(s) {
+    return '<button class="result" data-f data-song="' + esc(s.id) + '">' +
+      '<div class="mini-art" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div>' +
+      '<div class="info"><div class="t ellipsis">' + esc(s.title) + '</div><div class="a ellipsis">' + esc(s.artist || '—') + (s.code ? ' · ' + esc(s.code) : '') + (s.folder ? ' · ' + esc(s.folder) : '') + '</div></div>' +
+      '<div class="side">' + (s.fav ? '❤️' : '') + kindPill(s) + '</div></button>';
+  }
+
+  function row(title, inner, count, group) {
+    return '<div class="row"><div class="row-title"><h3>' + title + '</h3>' + (count != null ? '<span class="count">' + count + '</span>' : '') + '</div>' +
+      '<div class="scroller" data-group="' + (group || rid()) + '">' + inner + '</div></div>';
+  }
+
+  function avatar(p, cls) {
+    p = p || GUEST;
+    return '<span class="avatar ' + (cls || '') + '" style="background:' + esc(p.color || '#6d28d9') + '">' + esc(p.emoji || '🎤') + '</span>';
+  }
+
+  // ================================================================== telas
+  const screens = {};
+  const stack = [];
+  let current = null;
+
+  function show(name, opts, replace) {
+    const transient = ['player', 'score', 'intro'];
+    if (transient.indexOf(name) >= 0) { replace = true; if (current && transient.indexOf(current) < 0 && current !== name) stack.push(current); }
+    if (current && current !== name && !replace && transient.indexOf(current) < 0) stack.push(current);
+    if (replace && stack.length && stack[stack.length - 1] === name) stack.pop();
+    $$('.screen.active').forEach((el) => { if (el.id !== name) el.classList.remove('active'); });
+    const el = document.getElementById(name);
+    const prev = current;
+    current = name;
+    if (screens[name] && screens[name].render) screens[name].render(el, opts || {}, prev);
+    el.classList.add('active');
+    if (!(screens[name] && screens[name].noAutoFocus)) setTimeout(() => Nav.focusFirst(el), 30);
+    publishState();
+  }
+
+  function goBack() {
+    if (current && screens[current] && screens[current].onBack && screens[current].onBack() === true) return true;
+    const prev = stack.pop();
+    if (!prev) return false;
+    show(prev, {}, true);
+    return true;
+  }
+
+  function goHome() { stack.length = 0; show('home', {}, true); }
+
+  function rerender() {
+    if (!current || !screens[current] || !screens[current].render || current === 'player') return;
+    const el = document.getElementById(current);
+    const focused = document.activeElement;
+    const key = focused && (focused.dataset.song || focused.dataset.act || focused.id);
+    const st = el.scrollTop;
+    screens[current].render(el, { refresh: true });
+    el.scrollTop = st;
+    if (!$('#modals .modal')) {
+      let target = null;
+      if (key) target = el.querySelector('[data-song="' + CSS.escape(key) + '"], [data-act="' + CSS.escape(key) + '"]');
+      if (target) Nav.focus(target, { scroll: false }); else Nav.focusFirst(el);
+    }
+  }
+
+  // clique genérico em cartões de música e ações
+  document.addEventListener('click', (e) => {
+    const songEl = e.target.closest('[data-song]');
+    const actEl = e.target.closest('[data-act]');
+    if (actEl && (!songEl || songEl.contains(actEl))) {
+      const fn = ACTIONS[actEl.dataset.act];
+      if (fn) { e.preventDefault(); fn(actEl, e); return; }
+    }
+    if (songEl && !actEl) {
+      const s = S.byId.get(songEl.dataset.song);
+      if (s) songModal(s);
+    }
+  });
+
+  const ACTIONS = {
+    go: (el) => show(el.dataset.to),
+    home: () => goHome(),
+    back: () => goBack(),
+    playQueue: () => playNext(true),
+    rescan: async () => { toast('Procurando músicas…'); await loadLibrary(true); toast(S.songs.length + ' músicas encontradas'); rerender(); },
+    pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else toast('Use o celular para enviar músicas'); },
+    perm: () => { if (NATIVE) NATIVE.requestStoragePermission(); },
+    exit: () => { if (NATIVE) NATIVE.exit(); else closeModal(); }
+  };
+
+  // ---------------------------------------------------------------- início
+  screens.home = {
+    render(el) {
+      const q = S.queue.length;
+      const remote = S.info.remote;
+      const favs = S.songs.filter((s) => s.fav);
+      const recent = S.history.slice(-40).reverse().map((h) => S.byId.get(h.songId)).filter(Boolean);
+      const seen = new Set(); const recentU = recent.filter((s) => !seen.has(s.id) && seen.add(s.id)).slice(0, 20);
+      const added = S.songs.slice().sort((a, b) => b.mtime - a.mtime).slice(0, 20);
+      const top = S.songs.filter((s) => s.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 20);
+      const needLyrics = S.songs.filter((s) => s.kind === 'music' && !s.lyr).length;
+      const folders = {};
+      S.songs.forEach((s) => { const f = s.folder || 'Outras'; folders[f] = (folders[f] || 0) + 1; });
+      const folderNames = Object.keys(folders).sort((a, b) => folders[b] - folders[a]);
+      const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; })();
+      const lines = ['Hoje é dia de cantar sem medo!', 'Solta a voz, o palco é seu!', 'Quem vai abrir o show hoje?', 'Hoje pode ser o seu recorde!'];
+      let html = '<div class="topbar"><div class="logo"><img src="/web/icon.png" alt=""><span><b>Palco</b><small>KARAOKÊ</small></span></div>' +
+        '<div class="nav-scroll" data-group="top">' +
+        '<button class="btn" data-f data-act="go" data-to="search"><span class="ic">🔎</span><span class="tx">Buscar</span></button>' +
+        '<button class="btn" data-f data-act="go" data-to="library"><span class="ic">📚</span><span class="tx">Biblioteca</span></button>' +
+        '<button class="btn" data-f data-act="go" data-to="queue"><span class="ic">📋</span><span class="tx">Fila' + (q ? ' (' + q + ')' : '') + '</span></button>' +
+        '<button class="btn" data-f data-act="go" data-to="ranking"><span class="ic">🏆</span><span class="tx">Ranking</span></button>' +
+        '<button class="btn" data-f data-act="go" data-to="profiles"><span class="ic">👥</span><span class="tx">Cantores</span></button>' +
+        '<button class="btn" data-f data-act="go" data-to="import"><span class="ic">➕</span><span class="tx">Adicionar</span></button>' +
+        '<button class="btn icon-only" data-f data-act="go" data-to="settings" title="Ajustes"><span class="ic">⚙️</span></button>' +
+        '</div></div>';
+
+      if (NATIVE && !NATIVE.hasStoragePermission()) {
+        html += '<div class="panel" style="margin-bottom:1.4rem;display:flex;gap:1rem;align-items:center"><div style="flex:1"><h3>Permita o acesso aos arquivos</h3><p style="margin:0">O Palco precisa dessa permissão para encontrar suas músicas no aparelho, no pendrive e no cartão.</p></div><button class="btn primary" data-f data-autofocus data-act="perm">Permitir</button></div>';
+      }
+
+      html += '<div class="hero"><div class="txt"><div class="kicker">' + greet + ' 🎶</div><h2>' + esc(lines[new Date().getDate() % lines.length]) + '</h2>' +
+        '<p>' + S.songs.length + ' músicas na biblioteca' + (q ? ' · <b>' + q + ' na fila</b>' : '') + (needLyrics ? ' · ' + needLyrics + ' para transformar em karaokê' : '') + '</p>' +
+        '<div class="actions">' +
+        (q ? '<button class="btn primary big" data-f data-autofocus data-act="playQueue">▶ Começar a fila</button>' : '<button class="btn primary big" data-f data-autofocus data-act="go" data-to="search">🎤 Escolher música</button>') +
+        '<button class="btn big" data-f data-act="go" data-to="connect">📱 Conectar celular</button>' +
+        '</div></div>' +
+        (remote ? '<div class="qr-box"><div class="qr">' + qrImg(remote) + '</div><small>Aponte a câmera do celular para pedir músicas e reagir</small></div>' : '') +
+        '</div>';
+
+      if (!S.songs.length) {
+        html += '<div class="empty"><div class="big-ic">🎵</div><h3>Sua biblioteca está vazia</h3>' +
+          '<p>Envie vídeos ou músicas pelo celular, conecte um pendrive ou coloque arquivos na pasta <b>Palco</b> do aparelho.</p>' +
+          '<div class="actions" style="justify-content:center;display:flex;gap:.7rem;flex-wrap:wrap">' +
+          '<button class="btn primary" data-f data-act="go" data-to="import">➕ Adicionar músicas</button><button class="btn" data-f data-act="rescan">🔄 Procurar de novo</button></div></div>';
+      }
+      if (q) {
+        html += row('📋 Na fila', S.queue.map((it, i) => {
+          const s = S.byId.get(it.songId); const p = profileOf(it);
+          if (!s) return '';
+          return '<button class="card qcard" data-f data-act="go" data-to="queue"><div class="art" style="' + artStyle(s.artist + s.title) + '">' + avatar(p, 'lg') + '<span class="code">' + (i + 1) + 'º</span></div>' +
+            '<div class="meta"><div class="t ellipsis">' + esc(p.name) + '</div><div class="a ellipsis">' + esc(s.title) + '</div></div></button>';
+        }).join(''), q, 'queue');
+      }
+      if (recentU.length) html += row('🕘 Cantadas recentemente', recentU.map((s) => songCard(s)).join(''), null, 'recent');
+      if (favs.length) html += row('❤️ Favoritas', favs.slice(0, 30).map((s) => songCard(s)).join(''), favs.length, 'favs');
+      if (top.length) html += row('🔥 Mais cantadas', top.map((s) => songCard(s, s.plays + 'x')).join(''), null, 'top');
+      if (added.length) html += row('🆕 Adicionadas recentemente', added.map((s) => songCard(s)).join(''), null, 'added');
+      if (folderNames.length > 1) {
+        html += row('📁 Pastas', folderNames.map((f) => '<button class="card folder" data-f data-act="folder" data-folder="' + esc(f) + '"><div class="art" style="' + artStyle(f) + '">📁</div><div class="meta"><div class="t ellipsis">' + esc(f) + '</div><div class="a">' + folders[f] + ' músicas</div></div></button>').join(''), folderNames.length, 'folders');
+      }
+      if (S.songs.length) {
+        html += row('🎵 Todas as músicas', S.songs.slice(0, 24).map((s) => songCard(s)).join('') +
+          '<button class="card more" data-f data-act="go" data-to="library"><div class="art">Ver todas →</div><div class="meta"><div class="t">' + S.songs.length + ' músicas</div><div class="a">Biblioteca completa</div></div></button>', S.songs.length, 'all');
+      }
+      el.innerHTML = html;
+    }
+  };
+  ACTIONS.folder = (el) => show('library', { folder: el.dataset.folder });
+
+  // ---------------------------------------------------------------- busca
+  const searchState = { q: '' };
+  screens.search = {
+    render(el) {
+      const keys = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'.split('');
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Buscar</h1></div>' +
+        '<div class="search-layout"><div>' +
+        (IS_TV
+          ? '<div class="search-box"><span>🔎</span><span id="sq" class="grow">' + esc(searchState.q) + '</span><span class="caret"></span></div>' +
+            '<div class="keyboard" data-group="kbd">' + keys.map((k, i) => '<button class="key" data-f ' + (i === 0 ? 'data-autofocus ' : '') + 'data-key="' + k + '">' + k + '</button>').join('') +
+            '<button class="key wide2" data-f data-key=" ">espaço</button><button class="key wide2" data-f data-key="BS">⌫ apagar</button><button class="key wide2" data-f data-key="CLR">limpar</button></div>' +
+            '<p class="dim" style="font-size:.85rem">Dica: digite o código da música com os números do controle, ou peça pelo celular.</p>'
+          : '<div class="search-box"><span>🔎</span><input id="sqi" data-f data-autofocus placeholder="Música, artista ou código" value="' + esc(searchState.q) + '" autocomplete="off"></div>') +
+        '</div><div class="results-list" id="sres"></div></div>';
+      if (!IS_TV) {
+        const inp = $('#sqi', el);
+        inp.addEventListener('input', () => { searchState.q = inp.value; renderResults(); });
+      }
+      $$('.key', el).forEach((k) => k.addEventListener('click', () => typeKey(k.dataset.key)));
+      renderResults();
+    }
+  };
+  function typeKey(k) {
+    if (k === 'BS') searchState.q = searchState.q.slice(0, -1);
+    else if (k === 'CLR') searchState.q = '';
+    else searchState.q += k.toLowerCase();
+    const sq = $('#sq'); if (sq) sq.textContent = searchState.q;
+    renderResults();
+  }
+  function renderResults() {
+    const box = $('#sres');
+    if (!box) return;
+    let list, title = '';
+    if (searchState.q.trim()) {
+      list = searchSongs(searchState.q, 60);
+      title = list.length ? '' : '<div class="empty"><div class="big-ic">🤔</div><h3>Nada encontrado</h3><p>Tente outra palavra, ou envie a música pelo celular.</p></div>';
+    } else {
+      list = S.songs.slice().sort((a, b) => (b.plays - a.plays) || (b.mtime - a.mtime)).slice(0, 30);
+      title = '<div class="dim" style="margin:.2rem 0 .3rem">Sugestões</div>';
+    }
+    box.innerHTML = title + list.map(resultItem).join('');
+  }
+
+  // ---------------------------------------------------------------- biblioteca
+  const libState = { filter: 'all', folder: null, sort: 'az', limit: 90 };
+  screens.library = {
+    render(el, opts) {
+      if (opts.folder !== undefined) { libState.folder = opts.folder; libState.filter = 'folder'; libState.limit = 90; }
+      const filters = [['all', 'Todas'], ['fav', '❤️ Favoritas'], ['karaoke', '🎤 Karaokês'], ['music', '✨ Músicas'], ['nolyr', '♪ Sem letra']];
+      let list = S.songs;
+      if (libState.filter === 'fav') list = list.filter((s) => s.fav);
+      else if (libState.filter === 'karaoke') list = list.filter((s) => s.kind === 'karaoke');
+      else if (libState.filter === 'music') list = list.filter((s) => s.kind === 'music');
+      else if (libState.filter === 'nolyr') list = list.filter((s) => s.kind === 'music' && !s.lyr);
+      else if (libState.filter === 'folder') list = list.filter((s) => (s.folder || 'Outras') === libState.folder);
+      if (libState.sort === 'artist') list = list.slice().sort((a, b) => norm(a.artist).localeCompare(norm(b.artist)) || norm(a.title).localeCompare(norm(b.title)));
+      else if (libState.sort === 'new') list = list.slice().sort((a, b) => b.mtime - a.mtime);
+      else if (libState.sort === 'code') list = list.slice().sort((a, b) => (parseInt(a.code, 10) || 1e9) - (parseInt(b.code, 10) || 1e9));
+      const sorts = { az: 'A–Z', artist: 'Artista', new: 'Recentes', code: 'Código' };
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>' +
+        (libState.filter === 'folder' ? '📁 ' + esc(libState.folder) : 'Biblioteca') + '</h1><span class="grow"></span>' +
+        '<button class="btn small" data-f data-act="libsort">Ordem: ' + sorts[libState.sort] + '</button>' +
+        (S.songs.some((s) => s.kind === 'music' && !s.lyr) ? '<button class="btn small" data-f data-act="autoAll">✨ Buscar letras de todas</button>' : '') +
+        '</div><div class="chips" data-group="chips">' +
+        filters.map((f) => '<button class="chip' + (libState.filter === f[0] ? ' on' : '') + '" data-f data-act="libfilter" data-v="' + f[0] + '">' + f[1] + '</button>').join('') +
+        (libState.filter === 'folder' ? '<button class="chip on" data-f data-act="libfilter" data-v="all">📁 ' + esc(libState.folder) + ' ✕</button>' : '') +
+        '</div>' +
+        (list.length ? '<div class="grid">' + list.slice(0, libState.limit).map((s) => songCard(s)).join('') + '</div>' +
+          (list.length > libState.limit ? '<div style="text-align:center;margin-top:1.4rem"><button class="btn" data-f data-act="libmore">Mostrar mais (' + (list.length - libState.limit) + ')</button></div>' : '')
+          : '<div class="empty"><div class="big-ic">🎵</div><h3>Nenhuma música aqui</h3></div>');
+    }
+  };
+  ACTIONS.libfilter = (el) => { libState.filter = el.dataset.v; libState.folder = null; libState.limit = 90; rerender(); };
+  ACTIONS.libsort = () => { const o = ['az', 'artist', 'new', 'code']; libState.sort = o[(o.indexOf(libState.sort) + 1) % o.length]; rerender(); };
+  ACTIONS.libmore = () => { libState.limit += 90; rerender(); };
+  ACTIONS.autoAll = () => autoLyricsAll();
+
+  // ---------------------------------------------------------------- fila
+  screens.queue = {
+    render(el) {
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Fila</h1><span class="grow"></span>' +
+        (S.queue.length ? '<button class="btn primary" data-f data-autofocus data-act="playQueue">▶ Tocar fila</button><button class="btn danger" data-f data-act="clearQueue">Limpar</button>' : '') + '</div>' +
+        (S.queue.length ? '<div class="results-list">' + S.queue.map((it, i) => {
+          const s = S.byId.get(it.songId); const p = profileOf(it);
+          if (!s) return '';
+          return '<div class="result" style="cursor:default"><span class="dim" style="width:2rem;text-align:center;font-weight:900">' + (i + 1) + '</span>' + avatar(p) +
+            '<div class="info"><div class="t ellipsis">' + esc(s.title) + '</div><div class="a ellipsis">' + esc(p.name) + ' · ' + esc(s.artist || '') + (it.from ? ' · 📱' : '') + '</div></div>' +
+            '<div class="side">' + (i > 0 ? '<button class="btn small" data-f data-act="qup" data-q="' + it.qid + '">▲ Subir</button>' : '') +
+            '<button class="btn small" data-f data-act="qnow" data-q="' + it.qid + '">▶ Agora</button>' +
+            '<button class="btn small danger" data-f data-act="qdel" data-q="' + it.qid + '">✕</button></div></div>';
+        }).join('') + '</div><p class="dim" style="margin-top:1rem">A fila alterna os cantores automaticamente: ninguém canta duas vezes seguidas enquanto outra pessoa espera.</p>'
+          : '<div class="empty"><div class="big-ic">📋</div><h3>A fila está vazia</h3><p>Escolha uma música e toque em “Adicionar à fila”, ou peça pelo celular.</p><button class="btn primary" data-f data-act="go" data-to="search">🔎 Buscar música</button></div>');
+    }
+  };
+  ACTIONS.qdel = (el) => { removeFromQueue(el.dataset.q); rerender(); };
+  ACTIONS.qup = (el) => {
+    const i = S.queue.findIndex((x) => x.qid === el.dataset.q);
+    if (i > 0) { const [it] = S.queue.splice(i, 1); S.queue.splice(i - 1, 0, it); queueChanged(); rerender(); }
+  };
+  ACTIONS.qnow = (el) => {
+    const i = S.queue.findIndex((x) => x.qid === el.dataset.q);
+    if (i >= 0) { const [it] = S.queue.splice(i, 1); queueChanged(); startItem(it); }
+  };
+  ACTIONS.clearQueue = () => confirmModal('Limpar a fila?', 'Todas as ' + S.queue.length + ' músicas serão removidas da fila.', 'Limpar', () => { S.queue = []; queueChanged(); rerender(); });
+
+  // ---------------------------------------------------------------- ranking
+  const rankState = { tab: 'top' };
+  screens.ranking = {
+    render(el) {
+      const R = S.ranking;
+      const avg = R.length ? (R.reduce((a, r) => a + r.score, 0) / R.length) : 0;
+      const best = R.reduce((m, r) => Math.max(m, r.score), 0);
+      let rows;
+      if (rankState.tab === 'top') rows = R.slice().sort((a, b) => b.score - a.score).slice(0, 10);
+      else if (rankState.tab === 'recent') rows = R.slice(-30).reverse();
+      else {
+        const by = {};
+        R.forEach((r) => { const k = r.pid || r.pname; if (!by[k] || by[k].score < r.score) by[k] = Object.assign({}, r, { n: 0, sum: 0 }); });
+        R.forEach((r) => { const k = r.pid || r.pname; by[k].n++; by[k].sum += r.score; });
+        rows = Object.values(by).sort((a, b) => (b.sum / b.n) - (a.sum / a.n));
+      }
+      const tabs = [['top', '🏆 Top 10'], ['recent', '🕘 Recentes'], ['singers', '👥 Por cantor']];
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Ranking</h1><span class="grow"></span>' +
+        (R.length ? '<button class="btn small danger" data-f data-act="clearRank">Limpar ranking</button>' : '') + '</div>' +
+        '<div class="stats-row"><div class="stat"><b>' + R.length + '</b><span>apresentações</span></div><div class="stat"><b>' + avg.toFixed(1) + '</b><span>média</span></div><div class="stat"><b>' + best.toFixed(1) + '</b><span>melhor nota</span></div></div>' +
+        '<div class="chips" data-group="rtabs">' + tabs.map((t) => '<button class="chip' + (rankState.tab === t[0] ? ' on' : '') + '" data-f data-act="rtab" data-v="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>' +
+        (rows.length ? '<table class="rank-table"><tr><th>#</th><th>Nota</th><th>Cantor</th><th>' + (rankState.tab === 'singers' ? 'Média · Apresentações' : 'Música') + '</th><th>' + (rankState.tab === 'singers' ? 'Melhor música' : 'Data') + '</th></tr>' +
+          rows.map((r, i) => {
+            const p = profileById(r.pid) || { name: r.pname, emoji: r.pemoji, color: r.pcolor };
+            return '<tr class="r' + (i === 0 && rankState.tab !== 'recent' ? ' top1' : '') + '"><td>' + (i + 1) + '</td><td class="score">' + r.score.toFixed(1) + '</td><td><span class="singer-chip">' + avatar(p) + esc(p.name) + '</span></td>' +
+              (rankState.tab === 'singers' ? '<td>' + (r.sum / r.n).toFixed(1) + ' · ' + r.n + 'x</td><td class="muted">' + esc(r.title) + '</td>'
+                : '<td>' + esc(r.title) + (r.src === 'mic' ? ' 🎙' : r.src === 'plateia' ? ' 👥' : '') + '</td><td class="muted">' + fmtDate(r.date) + '</td>') + '</tr>';
+          }).join('') + '</table>'
+          : '<div class="empty"><div class="big-ic">🏆</div><h3>Ninguém cantou ainda</h3><p>As notas aparecem aqui depois de cada apresentação.</p></div>');
+    }
+  };
+  ACTIONS.rtab = (el) => { rankState.tab = el.dataset.v; rerender(); };
+  ACTIONS.clearRank = () => confirmModal('Limpar o ranking?', 'Todas as notas serão apagadas.', 'Limpar', () => { S.ranking = []; saveRanking(); rerender(); });
+
+  // ---------------------------------------------------------------- cantores
+  screens.profiles = {
+    render(el) {
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Cantores</h1></div>' +
+        '<p class="muted" style="margin-top:-.6rem">Cada cantor tem favoritas, histórico e notas próprias. Quem pede pelo celular entra aqui sozinho.</p>' +
+        '<div class="singers">' + S.profiles.map((p) => {
+          const n = S.ranking.filter((r) => r.pid === p.id);
+          const best = n.reduce((m, r) => Math.max(m, r.score), 0);
+          return '<button class="singer" data-f data-act="editProfile" data-id="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + '</span><small class="dim">' + (n.length ? n.length + ' músicas · melhor ' + best.toFixed(1) : 'novo') + '</small></button>';
+        }).join('') +
+        '<button class="singer add" data-f data-act="newProfile"><span class="avatar">＋</span><span>Novo cantor</span></button></div>';
+    }
+  };
+  ACTIONS.newProfile = () => profileEditor(null);
+  ACTIONS.editProfile = (el) => profileEditor(profileById(el.dataset.id));
+
+  // ---------------------------------------------------------------- ajustes
+  const SETTINGS_UI = [
+    { section: 'Durante a música' },
+    { k: 'vocalDefault', t: 'Voz guia nas músicas convertidas', d: 'Quanto da voz original continua tocando bem baixinho para ajudar', vals: [0, 0.1, 0.2, 0.35], fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'showQr', t: 'QR Codes na tela', d: 'Mostra os códigos para pedir música e reagir pelo celular', bool: true },
+    { k: 'lyricsDelay', t: 'Atraso padrão da letra', d: 'Use se a TV/caixa de som tiver atraso de áudio (Bluetooth)', vals: [0, 0.15, 0.3, 0.5, -0.15], fmt: (v) => (v > 0 ? '+' : '') + v.toFixed(2) + 's' },
+    { section: 'Fila e cantores' },
+    { k: 'askSinger', t: 'Perguntar quem vai cantar', d: 'Ao escolher uma música na TV', bool: true },
+    { k: 'autoNext', t: 'Tocar a fila automaticamente', d: 'Chama o próximo cantor ao terminar', bool: true },
+    { k: 'introSecs', t: 'Tempo de chamada do próximo cantor', d: 'Contagem antes de começar', vals: [5, 8, 12, 20], fmt: (v) => v + ' s' },
+    { section: 'Nota' },
+    { k: 'showScore', t: 'Mostrar nota no final', bool: true },
+    { k: 'useMic', t: 'Dar nota pelo microfone do aparelho', d: 'Ritmo, afinação e melodia. Funciona em celular e tablet. Na TV/Fire Stick, use a votação pelo celular', bool: true },
+    { k: 'scoreMode', t: 'Sem microfone, a nota vem de', d: 'Votos da plateia pelo celular. “Surpresa” sorteia uma nota se ninguém votar', vals: ['surpresa', 'plateia', 'off'], fmt: (v) => ({ surpresa: 'Plateia + surpresa', plateia: 'Só plateia', off: 'Desligado' }[v]) },
+    { section: 'Letras' },
+    { k: 'autoLyrics', t: 'Buscar letras automaticamente', d: 'Quando chega uma música nova (precisa de internet)', bool: true }
+  ];
+  screens.settings = {
+    render(el) {
+      const st = S.settings;
+      let html = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Ajustes</h1></div><div class="settings">';
+      SETTINGS_UI.forEach((it) => {
+        if (it.section) { html += '<div class="section-title">' + it.section + '</div>'; return; }
+        const v = st[it.k];
+        html += '<button class="setting" data-f data-act="setting" data-k="' + it.k + '"><div class="lbl"><b>' + it.t + '</b>' + (it.d ? '<small>' + it.d + '</small>' : '') + '</div>' +
+          (it.bool ? '<span class="toggle' + (v ? ' on' : '') + '"></span>' : '<span class="val">' + esc(it.fmt(v)) + '</span>') + '</button>';
+      });
+      html += '<div class="section-title">Biblioteca</div>' +
+        '<button class="setting" data-f data-act="rescan"><div class="lbl"><b>🔄 Procurar músicas de novo</b><small>Aparelho, pendrive e cartão de memória. Pasta de envio: ' + esc(S.info.uploadDir || '—') + '</small></div></button>' +
+        '<button class="setting" data-f data-act="clearHistory"><div class="lbl"><b>Limpar histórico</b><small>“Cantadas recentemente” e contagem de vezes</small></div></button>' +
+        '<div class="section-title">Sobre</div><div class="setting" style="cursor:default"><div class="lbl"><b>Palco Karaokê ' + esc(deviceInfo().version || '1.0') + '</b><small>' + esc(deviceInfo().model || navigator.userAgent.slice(0, 60)) + ' · Letras sincronizadas: LRCLIB (comunidade)</small></div></div>';
+      el.innerHTML = html + '</div>';
+    }
+  };
+  ACTIONS.setting = async (el) => {
+    const it = SETTINGS_UI.find((x) => x.k === el.dataset.k);
+    const st = S.settings;
+    if (it.bool) st[it.k] = !st[it.k];
+    else st[it.k] = it.vals[(it.vals.indexOf(st[it.k]) + 1) % it.vals.length];
+    if (it.k === 'useMic' && st.useMic) {
+      const ok = await enableMic();
+      if (!ok) st.useMic = false;
+    }
+    if (it.k === 'useMic' && !st.useMic && scorer) scorer.stop();
+    saveSettings();
+    rerender();
+  };
+  ACTIONS.clearHistory = () => confirmModal('Limpar o histórico?', '', 'Limpar', () => {
+    S.history = []; saveHistory();
+    Object.keys(S.meta).forEach((k) => { delete S.meta[k].plays; delete S.meta[k].last; });
+    saveMeta(); rebuildSongs(); rerender();
+  });
+
+  function deviceInfo() { try { return NATIVE ? JSON.parse(NATIVE.deviceInfo()) : {}; } catch (e) { return {}; } }
+
+  // ---------------------------------------------------------------- conectar celular
+  screens.connect = {
+    render(el) {
+      const url = S.info.remote;
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Conectar celular</h1></div>' +
+        (url ? '<div class="hero"><div class="qr-box"><div class="qr" style="width:14rem;height:14rem">' + qrImg(url) + '</div></div><div class="txt">' +
+          '<div class="kicker">Mesma rede Wi-Fi</div><h2>Aponte a câmera do celular</h2>' +
+          '<p>Ou digite no navegador:<br><b style="font-size:1.4rem;color:#fff">' + esc(url.replace('http://', '')) + '</b></p>' +
+          '<ul class="steps"><li><b>Pedir músicas</b> e entrar na fila com o seu nome</li><li><b>Mandar emojis</b> que aparecem na tela</li><li><b>Votar</b> na nota de quem está cantando</li><li><b>Controlar</b> a música: pausar, pular, tom e voz guia</li><li><b>Enviar vídeos e músicas</b> do celular para cá</li></ul>' +
+          '<button class="btn" data-f data-act="back">Voltar</button></div></div>'
+          : '<div class="empty"><div class="big-ic">📶</div><h3>Sem rede</h3><p>Conecte este aparelho ao Wi-Fi para usar o celular como controle.</p><button class="btn" data-f data-act="refreshInfo">Tentar de novo</button></div>');
+    }
+  };
+  ACTIONS.refreshInfo = async () => { await loadInfo(); rerender(); };
+
+  // ---------------------------------------------------------------- adicionar músicas
+  screens.import = {
+    render(el) {
+      const url = S.info.remote;
+      const canPick = NATIVE && NATIVE.canPickFiles && NATIVE.canPickFiles();
+      const pending = S.songs.filter((s) => s.kind === 'music' && !s.lyr).length;
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Adicionar músicas</h1></div>' +
+        '<div class="panels">' +
+        '<div class="panel"><h3>📱 Pelo celular <span class="pill ok">recomendado</span></h3><p>Abra o controle pelo QR Code e vá em <b>Enviar</b>. Funciona com vídeos e músicas do celular.</p>' +
+        (url ? '<div class="qr" style="width:9rem;height:9rem">' + qrImg(url + '#enviar') + '</div>' : '<p class="gold">Conecte o aparelho ao Wi-Fi.</p>') + '</div>' +
+        (canPick ? '<div class="panel"><h3>📂 Deste aparelho</h3><p>Escolha vídeos ou músicas guardados aqui. Eles são copiados para a pasta do Palco.</p><button class="btn primary" data-f data-autofocus data-act="pick">Escolher arquivos</button></div>' : '') +
+        '<div class="panel"><h3>💾 Pendrive ou cartão</h3><p>Coloque os arquivos em qualquer pasta (o nome da pasta vira categoria) e conecte. Ex.: <b>Sertanejo/Artista - Música.mp4</b></p><button class="btn" data-f data-act="rescan">🔄 Procurar músicas</button></div>' +
+        '<div class="panel"><h3>✨ Virar karaokê</h3><p>Vídeos e músicas normais viram karaokê: a voz é removida na hora e a letra aparece sincronizada (busca automática pela internet). ' +
+        (pending ? '<b>' + pending + '</b> músicas ainda sem letra.' : 'Todas as músicas já têm letra ou são karaokê.') + '</p>' +
+        (pending ? '<button class="btn primary" data-f data-act="autoAll">Buscar letras agora</button>' : '') + '</div>' +
+        '<div class="panel"><h3>ℹ️ Formatos</h3><p>Vídeo: MP4, MKV, WEBM, MOV. Áudio: MP3, M4A, OGG, WAV, FLAC.<br>Um arquivo <b>.lrc</b> com o mesmo nome da música vira a letra automaticamente.<br>Arquivos com “karaokê”, “playback” ou “instrumental” no nome ou na pasta são tratados como karaokê prontos.</p></div>' +
+        '</div>';
+    }
+  };
+
+  // ================================================================== modais
+  function openModal(html, opts) {
+    opts = opts || {};
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = '<div class="box">' + html + '</div>';
+    m._onClose = opts.onClose;
+    m.addEventListener('click', (e) => { if (e.target === m) closeModal(m); });
+    $('#modals').appendChild(m);
+    setTimeout(() => Nav.focusFirst(m), 20);
+    return m;
+  }
+  function closeModal(m) {
+    m = m || $('#modals .modal:last-child');
+    if (!m) return;
+    m.remove();
+    if (m._onClose) m._onClose();
+    const next = $('#modals .modal:last-child');
+    setTimeout(() => Nav.focusFirst(next || undefined), 20);
+  }
+  function closeAllModals() { $$('#modals .modal').forEach((m) => m.remove()); }
+
+  function confirmModal(title, text, okLabel, onOk, cancelLabel) {
+    const m = openModal('<h2>' + esc(title) + '</h2>' + (text ? '<p class="sub">' + esc(text) + '</p>' : '') +
+      '<div class="actions"><button class="btn danger" data-f data-r="ok">' + esc(okLabel || 'OK') + '</button><button class="btn" data-f data-autofocus data-r="no">' + esc(cancelLabel || 'Cancelar') + '</button></div>');
+    $('[data-r="ok"]', m).onclick = () => { closeModal(m); onOk(); };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+  }
+
+  function songModal(s) {
+    const ly = s.kind === 'karaoke' ? '' : s.lyr ? '<span class="pill ok">✓ Letra pronta</span>' : '<span class="pill nolyr">Sem letra ainda</span>';
+    const m = openModal('<div class="song-head"><div class="art-lg" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div><div>' +
+      '<h2>' + esc(s.title) + '</h2><div class="muted">' + esc(s.artist || 'Artista desconhecido') + '</div>' +
+      '<div class="tags">' + kindPill(s) + ly + (s.code ? '<span class="pill">Cód. ' + esc(s.code) + '</span>' : '') + (s.folder ? '<span class="pill">📁 ' + esc(s.folder) + '</span>' : '') + (s.plays ? '<span class="pill">' + s.plays + 'x cantada</span>' : '') + '</div></div></div>' +
+      '<div class="action-grid">' +
+      '<button class="btn primary" data-f data-autofocus data-r="now">🎤 Cantar agora</button>' +
+      '<button class="btn" data-f data-r="queue">➕ Adicionar à fila</button>' +
+      '<button class="btn" data-f data-r="fav">' + (s.fav ? '💔 Tirar das favoritas' : '❤️ Favoritar') + '</button>' +
+      (s.kind === 'music' ? '<button class="btn" data-f data-r="wizard">✨ ' + (s.lyr ? 'Letra e sincronia' : 'Transformar em karaokê') + '</button>' : '<button class="btn" data-f data-r="wizard">📝 Letra na tela</button>') +
+      '<button class="btn" data-f data-r="kind">' + (s.kind === 'karaoke' ? '🔁 É uma música normal' : '🔁 Já é karaokê') + '</button>' +
+      '<button class="btn" data-f data-r="edit">✏️ Editar informações</button>' +
+      '</div>');
+    $('[data-r="now"]', m).onclick = () => { closeModal(m); chooseSinger(s, true); };
+    $('[data-r="queue"]', m).onclick = () => { closeModal(m); chooseSinger(s, false); };
+    $('[data-r="fav"]', m).onclick = () => { setMeta(s.id, { fav: !s.fav }); closeModal(m); toast(s.fav ? 'Removida das favoritas' : '❤️ Adicionada às favoritas'); rerender(); };
+    $('[data-r="wizard"]', m).onclick = () => { closeModal(m); show('wizard', { id: s.id }); };
+    $('[data-r="kind"]', m).onclick = () => {
+      const k = s.kind === 'karaoke' ? 'music' : 'karaoke';
+      setMeta(s.id, { kind: k });
+      closeModal(m);
+      toast(k === 'karaoke' ? 'Marcada como karaokê (toca sem remover voz)' : 'Marcada como música (a voz será removida)');
+      rerender();
+    };
+    $('[data-r="edit"]', m).onclick = () => { closeModal(m); editInfo(s); };
+  }
+
+  function editInfo(s) {
+    const m = openModal('<h2>Editar informações</h2><p class="sub">' + esc(s.file) + '</p>' +
+      '<div class="field"><label>Música</label><input class="input" data-f data-autofocus id="eiT" value="' + esc(s.title) + '"></div>' +
+      '<div class="field"><label>Artista</label><input class="input" data-f id="eiA" value="' + esc(s.artist) + '"></div>' +
+      '<div class="field"><label>Código</label><input class="input" data-f id="eiC" inputmode="numeric" value="' + esc(s.code) + '"></div>' +
+      '<div class="actions"><button class="btn primary" data-f data-r="ok">Salvar</button><button class="btn" data-f data-r="no">Cancelar</button></div>');
+    $('[data-r="ok"]', m).onclick = () => {
+      setMeta(s.id, { title: $('#eiT', m).value.trim() || s.title, artist: $('#eiA', m).value.trim(), code: $('#eiC', m).value.trim() });
+      closeModal(m); toast('Salvo'); rerender();
+    };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+  }
+
+  function chooseSinger(s, now) {
+    if (!S.settings.askSinger) { enqueue(s, profileById(S.lastSinger) || GUEST, { now }); return; }
+    const list = [GUEST].concat(S.profiles);
+    const m = openModal('<h2>Quem vai cantar?</h2><p class="sub">' + esc(s.title) + (s.artist ? ' — ' + esc(s.artist) : '') + '</p><div class="singers">' +
+      list.map((p) => '<button class="singer" data-f ' + (p.id === S.lastSinger ? 'data-autofocus ' : '') + 'data-pid="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + '</span></button>').join('') +
+      '<button class="singer add" data-f data-pid="__new"><span class="avatar">＋</span><span>Novo cantor</span></button></div>');
+    $$('[data-pid]', m).forEach((b) => b.onclick = () => {
+      closeModal(m);
+      if (b.dataset.pid === '__new') {
+        profileEditor(null, (p) => enqueue(s, p, { now }));
+      } else enqueue(s, profileById(b.dataset.pid) || GUEST, { now });
+    });
+  }
+
+  function profileEditor(p, after) {
+    const isNew = !p;
+    const draft = p ? Object.assign({}, p) : { id: 'p' + rid(), name: '', emoji: EMOJIS[Math.floor(Math.random() * EMOJIS.length)], color: COLORS[S.profiles.length % COLORS.length] };
+    const m = openModal('<h2>' + (isNew ? 'Novo cantor' : 'Editar cantor') + '</h2>' +
+      '<div class="field"><label>Nome</label><input class="input" data-f data-autofocus id="pfN" maxlength="24" value="' + esc(draft.name) + '" placeholder="Ex.: Maria"></div>' +
+      '<div class="field"><label>Figurinha</label><div class="emoji-grid">' + EMOJIS.map((e) => '<button data-f data-e="' + e + '" class="' + (e === draft.emoji ? 'on' : '') + '">' + e + '</button>').join('') + '</div></div>' +
+      '<div class="field"><label>Cor</label><div class="color-row">' + COLORS.map((c) => '<button data-f data-c="' + c + '" class="' + (c === draft.color ? 'on' : '') + '" style="background:' + c + '"></button>').join('') + '</div></div>' +
+      '<div class="actions"><button class="btn primary" data-f data-r="ok">Salvar</button>' + (!isNew ? '<button class="btn danger" data-f data-r="del">Excluir</button>' : '') + '<button class="btn" data-f data-r="no">Cancelar</button></div>');
+    $$('[data-e]', m).forEach((b) => b.onclick = () => { draft.emoji = b.dataset.e; $$('[data-e]', m).forEach((x) => x.classList.toggle('on', x === b)); });
+    $$('[data-c]', m).forEach((b) => b.onclick = () => { draft.color = b.dataset.c; $$('[data-c]', m).forEach((x) => x.classList.toggle('on', x === b)); });
+    $('[data-r="ok"]', m).onclick = () => {
+      draft.name = $('#pfN', m).value.trim();
+      if (!draft.name) { toast('Digite um nome'); Nav.focus($('#pfN', m)); return; }
+      if (isNew) S.profiles.push(draft); else Object.assign(p, draft);
+      saveProfiles(); closeModal(m); rerender();
+      if (after) after(isNew ? draft : p);
+    };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+    const del = $('[data-r="del"]', m);
+    if (del) del.onclick = () => { S.profiles = S.profiles.filter((x) => x.id !== p.id); saveProfiles(); closeModal(m); rerender(); };
+  }
+
+  function findOrCreateProfile(name, emoji) {
+    name = String(name || '').trim().slice(0, 24) || 'Convidado';
+    if (norm(name) === 'convidado') return GUEST;
+    let p = S.profiles.find((x) => norm(x.name) === norm(name));
+    if (!p) {
+      p = { id: 'p' + rid(), name, emoji: EMOJIS.indexOf(emoji) >= 0 ? emoji : EMOJIS[hash(name) % EMOJIS.length], color: COLORS[hash(name) % COLORS.length], phone: true };
+      S.profiles.push(p);
+      saveProfiles();
+    } else if (emoji && EMOJIS.indexOf(emoji) >= 0 && p.emoji !== emoji) { p.emoji = emoji; saveProfiles(); }
+    return p;
+  }
+
+  // ================================================================== fila
+  function fairOrder(q) {
+    const groups = new Map();
+    q.forEach((it) => { if (!groups.has(it.pid)) groups.set(it.pid, []); groups.get(it.pid).push(it); });
+    const out = [];
+    for (let r = 0; out.length < q.length; r++) groups.forEach((g) => { if (g[r]) out.push(g[r]); });
+    return out;
+  }
+
+  function enqueue(s, p, opts) {
+    opts = opts || {};
+    p = p || GUEST;
+    S.lastSinger = p.id;
+    const item = { qid: rid(), songId: s.id, pid: p.id, singer: { name: p.name, emoji: p.emoji, color: p.color }, from: opts.from || null, cid: opts.cid || null, added: Date.now() };
+    if (s.kind === 'music' && !s.lyr && S.settings.autoLyrics) autoLyrics(s, { silent: false });
+    if (opts.now) { startItem(item); return; }
+    S.queue.push(item);
+    S.queue = fairOrder(S.queue);
+    queueChanged();
+    const pos = S.queue.indexOf(item) + 1;
+    toast('➕ ' + p.emoji + ' ' + p.name + ' — ' + s.title + ' (' + pos + 'º na fila)');
+    if (current !== 'player' && current !== 'intro' && current !== 'score') rerender();
+  }
+
+  function removeFromQueue(qid) {
+    S.queue = S.queue.filter((x) => x.qid !== qid);
+    queueChanged();
+  }
+
+  function queueChanged() { saveQueue(); publishState(); }
+
+  function playNext(fromUser) {
+    const it = S.queue.shift();
+    queueChanged();
+    if (!it) { if (fromUser) toast('A fila está vazia'); goHome(); return; }
+    if (fromUser || !S.settings.introSecs) startItem(it); else showIntro(it);
+  }
+
+  // ================================================================== player
+  const video = $('#video');
+  const engine = new PalcoAudio.AudioEngine(video);
+  let scorer = null;
+  const lyricsView = new Lyrics.LyricsView($('#lyrics'));
+  let lyricsData = null;
+  let controlsTimer = null, idleTimer = null, loopId = 0;
+  const P = { el: $('#player'), monoWarned: false, lastTick: 0, lastProg: 0, lastViz: 0, nextShown: false, failed: false };
+
+  async function enableMic() {
+    if (NATIVE && NATIVE.hasMicHardware && !NATIVE.hasMicHardware()) { toast('Este aparelho não tem microfone. Use a votação pelo celular.', 4000); return false; }
+    try {
+      await engine.init();
+      if (!scorer) scorer = new PalcoAudio.Scorer(engine);
+      await scorer.start();
+      toast('🎙 Microfone ligado: a nota vai considerar ritmo, afinação e melodia');
+      return true;
+    } catch (e) {
+      console.warn(e);
+      toast('Não foi possível usar o microfone', 3500);
+      return false;
+    }
+  }
+
+  async function startItem(item) {
+    const s = S.byId.get(item.songId);
+    if (!s) { toast('Música não encontrada'); playNext(); return; }
+    closeAllModals();
+    S.now = item;
+    const p = profileOf(item);
+    S.perf = { id: rid(), item, votes: {}, reactions: {}, start: Date.now() };
+    const m = S.meta[s.id] || {};
+    P.monoWarned = false; P.nextShown = false; P.failed = false;
+    engine.resetMono();
+    if (scorer) scorer.reset();
+
+    // interface
+    show('player');
+    P.el.classList.toggle('audio-only', s.type === 'audio');
+    $('#aTitle').textContent = s.title;
+    $('#aArtist').textContent = s.artist || '';
+    $('#pAvatar').outerHTML = avatar(p).replace('class="avatar ', 'id="pAvatar" class="avatar ');
+    $('#pTitle').textContent = s.title + (s.artist ? ' — ' + s.artist : '') + (s.code ? '  ·  ' + s.code : '');
+    $('#pSinger').textContent = '🎤 ' + p.name + ' está cantando';
+    $('#nextBanner').classList.remove('show');
+    const remote = S.info.remote;
+    const showQr = S.settings.showQr && !!remote;
+    $('#qrLeft').classList.toggle('hidden', !showQr);
+    $('#qrRight').classList.toggle('hidden', !showQr);
+    if (showQr && !$('#qrL').innerHTML) { $('#qrL').innerHTML = qrImg(remote + '#musicas'); $('#qrR').innerHTML = qrImg(remote + '#reagir'); }
+    hideControls();
+    wake();
+
+    // letra
+    lyricsData = null;
+    lyricsView.set(null);
+    P.el.classList.remove('lyrics-on');
+    const wantLyrics = !(s.kind === 'karaoke' && s.type === 'video');
+    if (wantLyrics) {
+      loadLyricsFor(s).then((txt) => {
+        if (S.now !== item || !txt) return;
+        const d = Lyrics.parseLRC(txt);
+        if (d.lines.length && Lyrics.isSynced(txt)) {
+          lyricsData = d;
+          lyricsView.set(d);
+          P.el.classList.add('lyrics-on');
+        }
+      });
+    }
+
+    // áudio
+    const vocal = s.kind === 'karaoke' ? 1 : (m.vocal != null ? m.vocal : S.settings.vocalDefault);
+    try {
+      await engine.init();
+      engine.set({ vocal, channel: m.channel || 'stereo', semitones: m.semitones || 0 });
+      await engine.resume();
+    } catch (e) {
+      console.warn('Web Audio indisponível', e);
+      if (s.kind === 'music') toast('Este aparelho não permite remover a voz', 3500);
+    }
+    if (S.settings.useMic && !scorer) { await enableMic(); }
+    video.src = '/media/' + encodeURIComponent(s.id);
+    video.currentTime = 0;
+    try { await video.play(); } catch (e) { if (e && e.name !== 'AbortError') console.warn(e); }
+    if (s.kind === 'music' && !s.lyr) toast('Sem letra para esta música. Use “Transformar em karaokê” para adicionar.', 4500);
+
+    // histórico
+    setMeta(s.id, { plays: (m.plays || 0) + 1, last: Date.now() });
+    S.history.push({ songId: s.id, pid: p.id, date: Date.now() });
+    if (S.history.length > 500) S.history.splice(0, S.history.length - 500);
+    saveHistory();
+    renderControls();
+    publishState();
+    cancelAnimationFrame(loopId);
+    loopId = requestAnimationFrame(loop);
+  }
+
+  async function loadLyricsFor(s) {
+    let txt = await store.loadText('lrc_' + s.id);
+    if (!txt && s.lrc) txt = await api.text('/api/sidecar/' + encodeURIComponent(s.id)).catch(() => null);
+    return txt;
+  }
+
+  function lyricsTime() {
+    const s = S.now && S.byId.get(S.now.songId);
+    const m = (s && S.meta[s.id]) || {};
+    const delay = (m.lyrDelay != null ? m.lyrDelay : 0) + (S.settings.lyricsDelay || 0);
+    return video.currentTime - delay + (lyricsData ? lyricsData.offset : 0);
+  }
+
+  function loop(ts) {
+    if (current !== 'player' && current !== 'score') return;
+    loopId = requestAnimationFrame(loop);
+    if (!S.now) return;
+    const t = video.currentTime;
+    if (lyricsData) lyricsView.update(lyricsTime());
+    if (ts - P.lastProg > 250) {
+      P.lastProg = ts;
+      const d = video.duration || 0;
+      $('#pCur').textContent = fmtTime(t);
+      $('#pDur').textContent = fmtTime(d);
+      $('#pBar').style.width = d ? (t / d * 100).toFixed(2) + '%' : '0';
+      // aviso de próximo
+      if (d && d - t < 20 && S.queue[0] && !P.nextShown) {
+        P.nextShown = true;
+        const ns = S.byId.get(S.queue[0].songId), np = profileOf(S.queue[0]);
+        if (ns) {
+          const nb = $('#nextBanner');
+          nb.innerHTML = avatar(np) + '<div><small>A SEGUIR</small><div><b>' + esc(np.name) + '</b> · ' + esc(ns.title) + '</div></div>';
+          nb.classList.add('show');
+        }
+      }
+      // checa áudio mono (remoção de voz impossível)
+      if (!P.monoWarned && engine.vocal < 1 && engine.channel === 'stereo' && t > 3 && t < 25) {
+        const mono = engine.sampleMono();
+        if (mono === true) { P.monoWarned = true; toast('⚠️ Este arquivo é mono: não dá para remover a voz dele', 5000); }
+        else if (mono === false) P.monoWarned = true;
+      }
+    }
+    if (scorer && scorer.available && !video.paused && ts - P.lastTick > 80) {
+      P.lastTick = ts;
+      scorer.tick(lyricsData ? lyricsView.activeAt(lyricsTime()) : null);
+    }
+    if (P.el.classList.contains('audio-only') && ts - P.lastViz > 33) { P.lastViz = ts; drawViz(); }
+  }
+
+  // visualizador para arquivos só de áudio
+  const viz = $('#viz');
+  let vizData = null;
+  function drawViz() {
+    if (!engine.analyser) return;
+    const w = viz.clientWidth, h = viz.clientHeight;
+    if (viz.width !== w || viz.height !== h) { viz.width = w; viz.height = h; }
+    const c = viz.getContext('2d');
+    if (!vizData) vizData = new Uint8Array(engine.analyser.frequencyBinCount);
+    engine.analyser.getByteFrequencyData(vizData);
+    c.clearRect(0, 0, w, h);
+    const bars = 48, bw = w / bars;
+    for (let i = 0; i < bars; i++) {
+      const v = vizData[Math.floor(Math.pow(i / bars, 1.6) * vizData.length * 0.7)] / 255;
+      const bh = Math.max(4, v * h * 0.45);
+      const hue = 270 + i / bars * 60;
+      c.fillStyle = 'hsla(' + hue + ',85%,62%,0.55)';
+      c.fillRect(i * bw + bw * 0.18, h * 0.62 - bh / 2, bw * 0.64, bh);
+    }
+  }
+
+  video.addEventListener('ended', () => { if (current === 'player') finishPerformance(true); });
+  video.addEventListener('error', () => {
+    if (current !== 'player' || P.failed || !video.getAttribute('src')) return;
+    P.failed = true;
+    toast('❌ Não foi possível tocar este arquivo (formato não suportado neste aparelho)', 5000);
+    setTimeout(() => { if (current === 'player') finishPerformance(false); }, 3500);
+  });
+  video.addEventListener('pause', () => { renderControls(); publishState(); });
+  video.addEventListener('play', () => { renderControls(); publishState(); engine.resume(); });
+
+  // ---------------- controles
+  function renderControls() {
+    const s = S.now && S.byId.get(S.now.songId);
+    if (!s) return;
+    const m = S.meta[s.id] || {};
+    const ch = { stereo: 'Estéreo', left: 'Canal E', right: 'Canal D' }[engine.channel];
+    const delay = m.lyrDelay || 0;
+    const box = $('#pButtons');
+    const focusedAct = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.pc : null;
+    box.innerHTML =
+      '<button class="btn" data-f data-pc="pause"><span class="ic">' + (video.paused ? '▶' : '⏸') + '</span><span class="tx">' + (video.paused ? 'Tocar' : 'Pausar') + '</span></button>' +
+      '<button class="btn" data-f data-pc="restart"><span class="ic">↺</span><span class="tx">Início</span></button>' +
+      '<button class="btn" data-f data-pc="next"><span class="ic">⏭</span><span class="tx">Próxima' + (S.queue.length ? ' (' + S.queue.length + ')' : '') + '</span></button>' +
+      '<span class="p-group"><button class="btn" data-f data-pc="vocal-">−</button><span class="lbl">🎙 Voz <b>' + Math.round(engine.vocal * 100) + '%</b></span><button class="btn" data-f data-pc="vocal+">+</button></span>' +
+      (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
+      (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button></span>' : '') +
+      '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
+      '<button class="btn" data-f data-pc="stop"><span class="ic">✕</span><span class="tx">Sair</span></button>';
+    $$('[data-pc]', box).forEach((b) => b.onclick = () => playerCmd(b.dataset.pc));
+    if (focusedAct) { const f = $('[data-pc="' + focusedAct + '"]', box); if (f) Nav.focus(f, { scroll: false }); }
+  }
+
+  function playerCmd(cmd) {
+    const s = S.now && S.byId.get(S.now.songId);
+    if (!s) return;
+    const m = S.meta[s.id] || {};
+    switch (cmd) {
+      case 'pause': case 'playpause': if (video.paused) video.play(); else video.pause(); break;
+      case 'play': video.play(); break;
+      case 'restart': video.currentTime = 0; video.play(); if (scorer) scorer.reset(); toast('↺ Do começo'); break;
+      case 'next': finishPerformance(false); return;
+      case 'stop': stopPlayer(); return;
+      case 'vocal-': case 'vocal+': {
+        const steps = [0, 0.1, 0.2, 0.35, 0.5, 0.75, 1];
+        let i = steps.findIndex((x) => x >= engine.vocal - 0.001);
+        if (i < 0) i = steps.length - 1;
+        i = Math.max(0, Math.min(steps.length - 1, i + (cmd === 'vocal+' ? 1 : -1)));
+        engine.set({ vocal: steps[i], channel: 'stereo' });
+        setMeta(s.id, { vocal: steps[i], channel: 'stereo' });
+        toast(steps[i] === 0 ? '🎙 Voz original removida' : steps[i] === 1 ? '🎙 Voz original completa' : '🎙 Voz guia ' + Math.round(steps[i] * 100) + '%');
+        break;
+      }
+      case 'pitch-': case 'pitch+': {
+        const v = Math.max(-6, Math.min(6, engine.semitones + (cmd === 'pitch+' ? 1 : -1)));
+        engine.set({ semitones: v });
+        setMeta(s.id, { semitones: v });
+        toast('🎵 Tom ' + (v > 0 ? '+' : '') + v + (v === 0 ? ' (original)' : ''));
+        break;
+      }
+      case 'lyr-': case 'lyr+': {
+        const v = Math.round(((m.lyrDelay || 0) + (cmd === 'lyr+' ? 0.2 : -0.2)) * 10) / 10;
+        setMeta(s.id, { lyrDelay: v });
+        toast('📝 Letra ' + (v > 0 ? 'mais tarde ' : v < 0 ? 'mais cedo ' : 'no tempo ') + Math.abs(v).toFixed(1) + 's');
+        break;
+      }
+      case 'channel': {
+        const o = ['stereo', 'left', 'right'];
+        const c = o[(o.indexOf(engine.channel) + 1) % 3];
+        engine.set({ channel: c });
+        setMeta(s.id, { channel: c });
+        toast(c === 'stereo' ? '🎧 Estéreo' : c === 'left' ? '🎧 Só canal esquerdo (karaokês com voz guia num canal)' : '🎧 Só canal direito');
+        break;
+      }
+      case 'seek+': video.currentTime = Math.min((video.duration || 0) - 1, video.currentTime + 10); toast('⏩ +10s'); break;
+      case 'seek-': video.currentTime = Math.max(0, video.currentTime - 10); toast('⏪ −10s'); break;
+    }
+    renderControls();
+    publishState();
+  }
+
+  function showControls() {
+    P.el.classList.add('controls-on');
+    renderControls();
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(hideControls, 6000);
+    if (!P.el.contains(document.activeElement) || !document.activeElement.dataset.pc) Nav.focus($('[data-pc="pause"]'), { scroll: false });
+  }
+  function hideControls() {
+    P.el.classList.remove('controls-on');
+    clearTimeout(controlsTimer);
+    if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.pc) document.activeElement.blur();
+  }
+  function wake() {
+    P.el.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => P.el.classList.add('idle'), 6000);
+  }
+  P.el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-pc]')) return;
+    if (P.el.classList.contains('controls-on')) hideControls(); else showControls();
+    wake();
+  });
+  screens.player = {
+    noAutoFocus: true,
+    onBack() {
+      if (P.el.classList.contains('controls-on')) { hideControls(); return true; }
+      const m = openModal('<h2>Parar a música?</h2><p class="sub">' + esc(($('#pTitle').textContent)) + '</p><div class="actions">' +
+        '<button class="btn primary" data-f data-autofocus data-r="cont">▶ Continuar</button>' +
+        (S.queue.length ? '<button class="btn" data-f data-r="next">⏭ Próxima da fila</button>' : '') +
+        '<button class="btn danger" data-f data-r="stop">■ Parar e sair</button></div>');
+      $('[data-r="cont"]', m).onclick = () => closeModal(m);
+      const nx = $('[data-r="next"]', m); if (nx) nx.onclick = () => { closeModal(m); finishPerformance(false); };
+      $('[data-r="stop"]', m).onclick = () => { closeModal(m); stopPlayer(); };
+      return true;
+    }
+  };
+
+  Nav.onKey((e, dir, isEnter) => {
+    if (current !== 'player' || $('#modals .modal')) return false;
+    wake();
+    const ctrl = P.el.classList.contains('controls-on');
+    if (!ctrl) {
+      if (dir === 'left') { playerCmd('seek-'); return true; }
+      if (dir === 'right') { playerCmd('seek+'); return true; }
+      if (dir || isEnter) { showControls(); return true; }
+      return false;
+    }
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(hideControls, 6000);
+    if (dir === 'down' || dir === 'up') {
+      // linha única de botões: cima/baixo escondem
+      if (!Nav.move(dir)) { if (dir === 'down') hideControls(); }
+      return true;
+    }
+    return false;
+  });
+
+  // teclas numéricas: busca por código na tela inicial/biblioteca
+  let codeBuf = '', codeTimer;
+  Nav.onKey((e) => {
+    if ($('#modals .modal') || current === 'player' || current === 'wizard') return false;
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return false;
+    const k = e.keyCode >= 48 && e.keyCode <= 57 ? e.keyCode - 48 : e.keyCode >= 96 && e.keyCode <= 105 ? e.keyCode - 96 : -1;
+    if (k < 0 || e.key && /^F\d/.test(e.key)) return false;
+    codeBuf += String(k);
+    toast('🔢 Código: ' + codeBuf);
+    clearTimeout(codeTimer);
+    codeTimer = setTimeout(() => {
+      const s = S.songs.find((x) => x.code && x.code.replace(/^0+/, '') === codeBuf.replace(/^0+/, ''));
+      if (s) songModal(s); else toast('Nenhuma música com o código ' + codeBuf);
+      codeBuf = '';
+    }, 1600);
+    return true;
+  });
+
+  function stopPlayer() {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    S.now = null; S.perf = null;
+    lyricsView.set(null);
+    hideControls();
+    goHome();
+  }
+
+  // ---------------- fim da apresentação
+  function finishPerformance(completed) {
+    const item = S.now, perf = S.perf;
+    const s = item && S.byId.get(item.songId);
+    video.pause();
+    if (!item || !s) { playNext(); return; }
+    const played = video.duration ? video.currentTime / video.duration : 0;
+    let result = null;
+    if (S.settings.showScore && (completed || played > 0.6)) {
+      const votes = Object.values(perf.votes);
+      const mic = scorer && scorer.available ? scorer.result() : null;
+      if (mic) result = { score: mic.score, src: 'mic', detail: mic };
+      if (votes.length) {
+        const avg = votes.reduce((a, b) => a + b, 0) / votes.length;
+        result = result ? { score: Math.round((result.score * 0.6 + avg * 0.4) * 10) / 10, src: 'mic', detail: result.detail, votes: votes.length }
+          : { score: Math.round(avg * 10) / 10, src: 'plateia', votes: votes.length };
+      }
+      if (!result && S.settings.scoreMode === 'surpresa') {
+        const r = Math.random();
+        result = { score: Math.round((7 + Math.pow(r, 0.7) * 3) * 10) / 10, src: 'surpresa' };
+      }
+    }
+    video.removeAttribute('src');
+    video.load();
+    S.now = null;
+    if (result) {
+      const p = profileOf(item);
+      const prevBest = S.ranking.filter((r) => r.songId === s.id).reduce((m, r) => Math.max(m, r.score), 0);
+      const entry = { id: rid(), pid: p.id, pname: p.name, pemoji: p.emoji, pcolor: p.color, songId: s.id, title: s.title, artist: s.artist, score: result.score, src: result.src, date: Date.now() };
+      S.ranking.push(entry);
+      if (S.ranking.length > 2000) S.ranking.splice(0, S.ranking.length - 2000);
+      saveRanking();
+      S.lastScore = { name: p.name, emoji: p.emoji, title: s.title, score: result.score };
+      showScore(item, s, result, perf, result.score > prevBest && prevBest > 0);
+    } else {
+      S.perf = null;
+      afterPerformance();
+    }
+  }
+
+  function afterPerformance() {
+    if (S.queue.length && S.settings.autoNext) playNext(false);
+    else goHome();
+  }
+
+  // ---------------- tela da nota
+  let scoreTimer = null;
+  screens.score = { noAutoFocus: true, onBack() { clearInterval(scoreTimer); S.perf = null; goHome(); return true; } };
+  function showScore(item, s, result, perf, record) {
+    const p = profileOf(item);
+    const el = $('#score');
+    const msg = result.score >= 9.5 ? 'Show de bola! Estrela do palco! 🌟' : result.score >= 8.5 ? 'Mandou muito bem! 👏' : result.score >= 7 ? 'Bonito demais! 🎶' : result.score >= 5 ? 'Valeu a coragem! 💪' : 'Bora treinar mais uma? 😅';
+    const stars = Math.round(result.score / 2);
+    const reacts = Object.entries(perf.reactions).sort((a, b) => b[1] - a[1]).slice(0, 6).map((r) => r[0] + ' ' + r[1]).join('   ');
+    const d = result.detail;
+    el.innerHTML = avatar(p, 'lg') + '<div class="intro-kicker" style="margin-top:.8rem">' + esc(p.name) + ' cantou ' + esc(s.title) + '</div>' +
+      (record ? '<div class="record">🏆 NOVO RECORDE DA MÚSICA!</div>' : '') +
+      '<div class="score-num" id="scoreNum">0.0</div><div class="stars">' + '★'.repeat(stars) + '<span class="dim">' + '★'.repeat(5 - stars) + '</span></div>' +
+      '<div class="score-msg">' + msg + '</div>' +
+      '<div class="score-sub">' + (result.src === 'mic' ? '🎙 Nota pelo microfone' + (result.votes ? ' + ' + result.votes + (result.votes === 1 ? ' voto' : ' votos') : '') : result.src === 'plateia' ? '👥 ' + (result.votes === 1 ? '1 voto da plateia' : 'Média de ' + result.votes + ' votos da plateia') : '🎲 Nota surpresa · vote pelo celular na próxima!') + '</div>' +
+      (d ? '<div class="score-bars"><span>Ritmo</span><div class="b"><i style="width:' + Math.round(d.activity * 100) + '%"></i></div><span>' + Math.round(d.activity * 100) + '%</span>' +
+        '<span>Afinação</span><div class="b"><i style="width:' + Math.round(d.tune * 100) + '%"></i></div><span>' + Math.round(d.tune * 100) + '%</span>' +
+        '<span>Melodia</span><div class="b"><i style="width:' + Math.round(d.match * 100) + '%"></i></div><span>' + Math.round(d.match * 100) + '%</span></div>' : '') +
+      (reacts ? '<div class="reactions-sum">' + esc(reacts) + '</div>' : '') +
+      '<div class="actions" style="display:flex;gap:.8rem">' + (S.queue.length ? '<button class="btn primary big" data-f data-autofocus id="scNext">▶ Próximo cantor</button>' : '<button class="btn primary big" data-f data-autofocus id="scNext">🏠 Início</button>') +
+      '<button class="btn big" data-f id="scRank">🏆 Ranking</button></div><div class="countdown" style="margin-top:1rem" id="scCount"></div>';
+    show('score');
+    // animação da nota
+    const target = result.score, t0 = performance.now();
+    (function anim(now) {
+      const k = Math.min(1, (now - t0) / 1800);
+      const e = 1 - Math.pow(1 - k, 3);
+      const n = $('#scoreNum'); if (n) n.textContent = (target * e).toFixed(1);
+      if (k < 1 && current === 'score') requestAnimationFrame(anim);
+    })(t0);
+    if (result.score >= 8.5) confetti();
+    publishState();
+    let left = 12;
+    const go = () => { clearInterval(scoreTimer); S.perf = null; afterPerformance(); };
+    $('#scNext').onclick = go;
+    $('#scRank').onclick = () => { clearInterval(scoreTimer); S.perf = null; stack.length = 0; current = 'home'; show('ranking'); };
+    clearInterval(scoreTimer);
+    scoreTimer = setInterval(() => {
+      if (current !== 'score') { clearInterval(scoreTimer); return; }
+      left--;
+      const c = $('#scCount'); if (c) c.innerHTML = 'Continuando em <b>' + left + '</b>';
+      if (left <= 0) go();
+    }, 1000);
+    setTimeout(() => Nav.focusFirst($('#score')), 50);
+  }
+
+  function confetti() {
+    const colors = ['#fbbf24', '#ec4899', '#a855f7', '#34d399', '#60a5fa'];
+    for (let i = 0; i < 60; i++) {
+      const c = document.createElement('div');
+      c.className = 'confetti';
+      c.style.left = Math.random() * 100 + 'vw';
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = (2.5 + Math.random() * 2.5) + 's';
+      c.style.animationDelay = Math.random() * 0.8 + 's';
+      document.body.appendChild(c);
+      setTimeout(() => c.remove(), 6000);
+    }
+  }
+
+  // ---------------- chamada do próximo cantor
+  let introTimer = null;
+  screens.intro = { noAutoFocus: true, onBack() { clearInterval(introTimer); if (S.introItem) { S.queue.unshift(S.introItem); queueChanged(); } goHome(); return true; } };
+  function showIntro(item) {
+    const s = S.byId.get(item.songId);
+    if (!s) { playNext(); return; }
+    const p = profileOf(item);
+    S.introItem = item;
+    const el = $('#intro');
+    el.innerHTML = avatar(p, 'xl') + '<div class="intro-kicker">Agora é a vez de</div><div class="intro-name">' + esc(p.name) + '</div>' +
+      '<div class="intro-song">🎵 ' + esc(s.title) + (s.artist ? ' — ' + esc(s.artist) : '') + '</div>' +
+      '<div class="countdown">Começa em <b id="inCount">' + S.settings.introSecs + '</b></div>' +
+      '<div style="display:flex;gap:.8rem;flex-wrap:wrap;justify-content:center"><button class="btn primary big" data-f data-autofocus id="inGo">▶ Começar agora</button><button class="btn big" data-f id="inSkip">⏭ Pular</button><button class="btn big" data-f id="inStop">■ Parar a fila</button></div>' +
+      (S.queue.length ? '<p class="dim" style="margin-top:1.4rem">Depois: ' + S.queue.slice(0, 3).map((it) => esc(profileOf(it).name)).join(', ') + (S.queue.length > 3 ? '…' : '') + '</p>' : '');
+    show('intro');
+    let left = S.settings.introSecs;
+    const go = () => { clearInterval(introTimer); S.introItem = null; startItem(item); };
+    $('#inGo').onclick = go;
+    $('#inSkip').onclick = () => { clearInterval(introTimer); S.introItem = null; playNext(false); };
+    $('#inStop').onclick = () => { clearInterval(introTimer); S.queue.unshift(item); S.introItem = null; queueChanged(); goHome(); };
+    clearInterval(introTimer);
+    introTimer = setInterval(() => {
+      if (current !== 'intro') { clearInterval(introTimer); return; }
+      left--;
+      const c = $('#inCount'); if (c) c.textContent = left;
+      if (left <= 0) go();
+    }, 1000);
+    publishState();
+    setTimeout(() => Nav.focusFirst($('#intro')), 50);
+  }
+
+  // ---------------- emojis na tela
+  function flyEmoji(e, name) {
+    if (current !== 'player' && current !== 'score') return;
+    const layer = current === 'player' ? $('#emoji-layer') : document.body;
+    const f = document.createElement('div');
+    f.className = 'fly';
+    f.style.left = (8 + Math.random() * 84) + 'vw';
+    f.style.setProperty('--rot', (Math.random() * 40 - 20) + 'deg');
+    if (layer === document.body) f.style.position = 'fixed', f.style.zIndex = 40;
+    f.innerHTML = esc(e) + (name ? '<small>' + esc(name) + '</small>' : '');
+    layer.appendChild(f);
+    setTimeout(() => f.remove(), 3300);
+  }
+
+  // ================================================================== assistente de letra
+  const W = { song: null, results: null, searching: false, error: null, sync: null };
+  screens.wizard = {
+    render(el, opts) {
+      if (opts.id) { W.song = S.byId.get(opts.id); W.results = null; W.error = null; W.sync = null; W.current = undefined; }
+      const s = W.song && S.byId.get(W.song.id);
+      if (!s) { el.innerHTML = ''; return; }
+      W.song = s;
+      if (W.sync) { renderSync(el); return; }
+      if (W.current === undefined) {
+        W.current = null;
+        loadLyricsFor(s).then((t) => { W.current = t || ''; if (current === 'wizard' && !W.sync) rerender(); });
+      }
+      const cur = W.current;
+      let right;
+      if (W.searching) right = '<div class="empty"><div class="big-ic">🔎</div><h3>Procurando a letra…</h3></div>';
+      else if (W.error) right = '<div class="empty"><div class="big-ic">📡</div><h3>' + esc(W.error) + '</h3><p>Você também pode colar a letra pelo celular.</p></div>';
+      else if (W.results) {
+        right = W.results.length ? '<div class="results-list">' + W.results.map((r, i) =>
+          '<button class="result lyr-result" data-f data-act="wzPick" data-i="' + i + '"><div class="info"><div class="t ellipsis">' + esc(r.trackName) + '</div><div class="a ellipsis">' + esc(r.artistName) + (r.albumName ? ' · ' + esc(r.albumName) : '') + ' · ' + fmtTime(r.duration) + '</div></div>' +
+          '<div class="side">' + (r.syncedLyrics ? '<span class="pill ok">Sincronizada</span>' : r.instrumental ? '<span class="pill">Instrumental</span>' : '<span class="pill nolyr">Só texto</span>') +
+          (s.dur && r.duration && Math.abs(s.dur - r.duration) <= 4 ? '<span class="pill ok">⏱ duração confere</span>' : '') + '</div></button>').join('') + '</div>'
+          : '<div class="empty"><div class="big-ic">🤷</div><h3>Nenhuma letra encontrada</h3><p>Confira o nome da música e do artista, ou cole a letra pelo celular.</p></div>';
+      } else if (cur) {
+        right = '<div class="panel"><h3>' + (Lyrics.isSynced(cur) ? '✅ Letra sincronizada salva' : '📝 Letra salva (sem tempo)') + '</h3><div class="lyr-preview scroll-y" data-f>' + esc(Lyrics.plainLines(cur).slice(0, 80).join('\n')) + '</div></div>';
+      } else {
+        right = '<div class="panel"><h3>Como funciona</h3><ol class="steps"><li>Confira o <b>nome da música</b> e do <b>artista</b>.</li><li>Toque em <b>Buscar letra</b>: o Palco procura letras sincronizadas na internet.</li><li>Se só existir a letra em texto, você <b>sincroniza</b> apertando OK no começo de cada frase.</li><li>Na hora de cantar, a <b>voz original é removida</b> e a letra aparece no tempo certo.</li></ol></div>';
+      }
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>✨ Transformar em karaokê</h1></div>' +
+        '<div class="wizard-grid"><div class="panel">' +
+        '<div class="field"><label>Música</label><input class="input" data-f id="wzT" value="' + esc(s.title) + '"></div>' +
+        '<div class="field"><label>Artista</label><input class="input" data-f id="wzA" value="' + esc(s.artist) + '"></div>' +
+        '<div style="display:flex;gap:.6rem;flex-wrap:wrap">' +
+        '<button class="btn primary" data-f data-autofocus data-act="wzSearch">🔎 Buscar letra</button>' +
+        '<button class="btn" data-f data-act="wzPaste">📱 Colar letra</button>' +
+        (cur && !Lyrics.isSynced(cur) ? '<button class="btn gold" data-f data-act="wzSyncCur">⏱ Sincronizar</button>' : '') +
+        (cur && Lyrics.isSynced(cur) ? '<button class="btn gold" data-f data-act="wzSyncCur">⏱ Sincronizar de novo</button>' : '') +
+        (cur ? '<button class="btn" data-f data-act="wzTest">▶ Testar cantando</button><button class="btn danger" data-f data-act="wzDel">🗑 Apagar letra</button>' : '') +
+        '</div><p class="dim" style="font-size:.85rem;margin:1rem 0 0">Arquivo: ' + esc(s.file) + '</p></div>' +
+        '<div>' + right + '</div></div>';
+    },
+    onBack() { if (W.sync) { endSync(false); return true; } return false; }
+  };
+
+  async function lyricsSearch(s, title, artist) {
+    const qs = (o) => Object.keys(o).filter((k) => o[k]).map((k) => k + '=' + encodeURIComponent(o[k])).join('&');
+    let list = [];
+    try {
+      list = await api.get('/api/lyrics?' + qs({ track: title, artist }));
+      if ((!list || !list.length) && artist) list = await api.get('/api/lyrics?' + qs({ q: artist + ' ' + title }));
+      if ((!list || !list.length)) list = await api.get('/api/lyrics?' + qs({ q: title }));
+    } catch (e) {
+      throw new Error(e.body && e.body.error ? e.body.error : 'Sem internet para buscar letras');
+    }
+    list = (list || []).filter((r) => r.syncedLyrics || r.plainLyrics);
+    const dur = s.dur;
+    list.sort((a, b) => {
+      const sa = (a.syncedLyrics ? 0 : 100) + (dur && a.duration ? Math.abs(dur - a.duration) : 30);
+      const sb = (b.syncedLyrics ? 0 : 100) + (dur && b.duration ? Math.abs(dur - b.duration) : 30);
+      return sa - sb;
+    });
+    return list.slice(0, 15);
+  }
+
+  ACTIONS.wzSearch = async () => {
+    const s = W.song;
+    const title = $('#wzT').value.trim(), artist = $('#wzA').value.trim();
+    if (title !== s.title || artist !== s.artist) setMeta(s.id, { title, artist });
+    W.searching = true; W.error = null; W.results = null; rerender();
+    if (!s.dur) await probeDuration(S.byId.get(s.id));
+    try { W.results = await lyricsSearch(S.byId.get(s.id), title, artist); }
+    catch (e) { W.error = e.message; }
+    W.searching = false;
+    if (current === 'wizard') rerender();
+  };
+
+  ACTIONS.wzPick = (el) => {
+    const r = W.results[+el.dataset.i];
+    const synced = !!r.syncedLyrics;
+    const text = r.syncedLyrics || r.plainLyrics || '';
+    const m = openModal('<h2>' + esc(r.trackName) + '</h2><p class="sub">' + esc(r.artistName) + ' · ' + fmtTime(r.duration) + (synced ? ' · sincronizada' : ' · só texto') + '</p>' +
+      '<div class="lyr-preview" data-f>' + esc(Lyrics.plainLines(text).join('\n')) + '</div>' +
+      '<div class="actions"><button class="btn primary" data-f data-autofocus data-r="use">' + (synced ? '✅ Usar esta letra' : '⏱ Usar e sincronizar') + '</button><button class="btn" data-f data-r="no">Voltar</button></div>');
+    $('[data-r="use"]', m).onclick = async () => {
+      closeModal(m);
+      if (synced) { await saveLyrics(W.song, text); W.results = null; W.current = text; rerender(); toast('✅ Letra sincronizada salva!'); }
+      else startSync(W.song, Lyrics.plainLines(text));
+    };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+  };
+
+  ACTIONS.wzPaste = () => {
+    const url = S.info.remote;
+    const m = openModal('<h2>Colar a letra</h2><p class="sub">Pelo celular é mais fácil: abra o controle, vá em <b>Controle → Enviar letra</b> e cole o texto. Ou digite aqui.</p>' +
+      (url ? '<div style="display:flex;gap:1.2rem;align-items:center;margin-bottom:1rem"><div class="qr" style="width:8rem;height:8rem">' + qrImg(url + '#letra') + '</div><p class="muted" style="margin:0">Esta tela recebe a letra assim que você enviar.</p></div>' : '') +
+      '<textarea class="input" data-f id="wzText" placeholder="Uma frase por linha…"></textarea>' +
+      '<div class="actions"><button class="btn primary" data-f data-r="ok">Usar esta letra</button><button class="btn" data-f data-r="no">Cancelar</button></div>');
+    m.id = 'pasteModal';
+    $('[data-r="ok"]', m).onclick = () => {
+      const t = $('#wzText', m).value;
+      closeModal(m);
+      useLyricsText(t);
+    };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+  };
+
+  function useLyricsText(t) {
+    if (!t || !t.trim()) { toast('Letra vazia'); return; }
+    if (Lyrics.isSynced(t)) { saveLyrics(W.song, t).then(() => { W.current = t; rerender(); toast('✅ Letra sincronizada salva!'); }); }
+    else startSync(W.song, Lyrics.plainLines(t));
+  }
+
+  ACTIONS.wzSyncCur = () => { if (W.current) startSync(W.song, Lyrics.plainLines(W.current)); };
+  ACTIONS.wzDel = () => confirmModal('Apagar a letra?', '', 'Apagar', async () => {
+    await store.del('lrc_' + W.song.id);
+    setMeta(W.song.id, { lyr: null });
+    W.current = ''; rerender();
+  });
+  ACTIONS.wzTest = () => { const s = W.song; enqueue(s, profileById(S.lastSinger) || GUEST, { now: true }); };
+
+  async function saveLyrics(s, text) {
+    await store.saveText('lrc_' + s.id, text);
+    setMeta(s.id, { lyr: Lyrics.isSynced(text) ? 'synced' : 'plain', lyrTried: Date.now() });
+  }
+
+  // ---------------- sincronização manual
+  function startSync(s, lines) {
+    if (!lines.length) { toast('Letra vazia'); return; }
+    const audio = new Audio('/media/' + encodeURIComponent(s.id));
+    W.sync = { lines: lines.map((t) => ({ text: t, t: null })), idx: 0, audio };
+    audio.play().catch(() => {});
+    rerender();
+  }
+
+  function renderSync(el) {
+    const z = W.sync;
+    const from = Math.max(0, z.idx - 3);
+    el.innerHTML = '<div class="screen-head"><h1>⏱ Sincronizar: ' + esc(W.song.title) + '</h1><span class="grow"></span><span class="muted" id="syT">0:00</span></div>' +
+      '<div class="sync-stage"><p class="muted" style="margin:0">Aperte <b>OK</b> quando a pessoa <b>começar a cantar</b> a frase destacada. <b>◀</b> desfaz a última. <b>⏯</b> pausa.</p>' +
+      '<div class="sync-lines">' + z.lines.slice(from, z.idx + 5).map((l, k) => {
+        const i = from + k;
+        return '<div class="sync-line ' + (i < z.idx ? 'done' : i === z.idx ? 'cur' : '') + '"><span class="ts">' + (l.t != null ? fmtTime(l.t) + '.' + String(Math.floor((l.t % 1) * 10)) : '') + '</span><span>' + esc(l.text) + '</span></div>';
+      }).join('') + '</div>' +
+      '<div style="display:flex;gap:.7rem;flex-wrap:wrap;justify-content:center"><button class="btn primary big" data-f data-autofocus id="syMark">✋ Marcar (' + (z.idx + 1) + '/' + z.lines.length + ')</button>' +
+      '<button class="btn" data-f id="syUndo">◀ Desfazer</button><button class="btn" data-f id="syPause">⏯ Pausar</button><button class="btn danger" data-f id="syCancel">Cancelar</button></div></div>';
+    $('#syMark').onclick = syncMark;
+    $('#syUndo').onclick = syncUndo;
+    $('#syPause').onclick = () => { if (z.audio.paused) z.audio.play(); else z.audio.pause(); };
+    $('#syCancel').onclick = () => endSync(false);
+    clearInterval(z.timer);
+    z.timer = setInterval(() => { const t = $('#syT'); if (t) t.textContent = fmtTime(z.audio.currentTime) + ' / ' + fmtTime(z.audio.duration); }, 300);
+    z.audio.onended = () => { if (W.sync) endSync(true); };
+  }
+
+  function syncMark() {
+    const z = W.sync;
+    if (!z) return;
+    z.lines[z.idx].t = Math.max(0, z.audio.currentTime - 0.2);
+    z.idx++;
+    if (z.idx >= z.lines.length) { endSync(true); return; }
+    rerender();
+    setTimeout(() => Nav.focus($('#syMark')), 0);
+  }
+  function syncUndo() {
+    const z = W.sync;
+    if (!z || z.idx === 0) return;
+    z.idx--;
+    const back = z.lines[z.idx].t;
+    z.lines[z.idx].t = null;
+    if (back != null) z.audio.currentTime = Math.max(0, back - 3);
+    rerender();
+    setTimeout(() => Nav.focus($('#syMark')), 0);
+  }
+  Nav.onKey((e, dir, isEnter) => {
+    if (current !== 'wizard' || !W.sync || $('#modals .modal')) return false;
+    const a = document.activeElement;
+    if (isEnter && (!a || a.id === 'syMark' || !a.id)) { syncMark(); return true; }
+    if (dir === 'left' && (!a || a.id === 'syMark')) { syncUndo(); return true; }
+    return false;
+  });
+
+  async function endSync(save) {
+    const z = W.sync;
+    if (!z) return;
+    clearInterval(z.timer);
+    z.audio.pause();
+    z.audio.src = '';
+    W.sync = null;
+    W.error = null; W.results = null;
+    if (save) {
+      const done = z.lines.filter((l) => l.t != null);
+      if (done.length) {
+        const lrc = Lyrics.toLRC(done, { ar: W.song.artist, ti: W.song.title });
+        await saveLyrics(W.song, lrc);
+        W.current = lrc;
+        toast('✅ Pronto! ' + done.length + ' frases sincronizadas');
+      }
+    }
+    rerender();
+  }
+
+  // ================================================================== letras automáticas
+  function probeDuration(s) {
+    if (!s || s.dur) return Promise.resolve(s && s.dur);
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.muted = true;
+      let done = false;
+      const fin = (d) => { if (done) return; done = true; v.removeAttribute('src'); v.load(); if (d) setMeta(s.id, { dur: Math.round(d) }); resolve(d || 0); };
+      v.onloadedmetadata = () => fin(isFinite(v.duration) ? v.duration : 0);
+      v.onerror = () => fin(0);
+      setTimeout(() => fin(0), 10000);
+      v.src = '/media/' + encodeURIComponent(s.id);
+    });
+  }
+
+  const autoBusy = new Set();
+  async function autoLyrics(s, opts) {
+    opts = opts || {};
+    if (!s || s.kind !== 'music' || s.lyr || autoBusy.has(s.id)) return false;
+    const m = S.meta[s.id] || {};
+    if (!opts.force && m.lyrTried && Date.now() - m.lyrTried < 3 * 86400000) return false;
+    autoBusy.add(s.id);
+    try {
+      await probeDuration(s);
+      const fresh = S.byId.get(s.id);
+      const list = await lyricsSearch(fresh, fresh.title, fresh.artist);
+      const best = list.find((r) => r.syncedLyrics && (!fresh.dur || !r.duration || Math.abs(fresh.dur - r.duration) <= 5));
+      if (best) {
+        await saveLyrics(fresh, best.syncedLyrics);
+        if (!opts.silent) toast('✨ Letra encontrada: ' + fresh.title);
+        if (S.now && S.now.songId === s.id && !lyricsData) {
+          const d = Lyrics.parseLRC(best.syncedLyrics);
+          lyricsData = d; lyricsView.set(d); P.el.classList.add('lyrics-on'); renderControls();
+        }
+        return true;
+      }
+      setMeta(s.id, { lyrTried: Date.now() });
+      return false;
+    } catch (e) {
+      return false;
+    } finally {
+      autoBusy.delete(s.id);
+    }
+  }
+
+  async function autoLyricsAll() {
+    const list = S.songs.filter((s) => s.kind === 'music' && !s.lyr);
+    if (!list.length) { toast('Nada para buscar'); return; }
+    let ok = 0;
+    for (let i = 0; i < list.length; i++) {
+      toast('✨ Buscando letras ' + (i + 1) + '/' + list.length + '…', 4000);
+      if (await autoLyrics(list[i], { silent: true, force: true })) ok++;
+    }
+    toast('✨ ' + ok + ' de ' + list.length + ' músicas viraram karaokê' + (ok < list.length ? '. As outras: use “Transformar em karaokê”.' : '!'), 6000);
+    rerender();
+  }
+
+  // ================================================================== ponte com os celulares
+  let evSeq = -1;
+  async function pollEvents() {
+    try {
+      const r = await api.get('/api/events?since=' + Math.max(0, evSeq));
+      if (evSeq < 0) { evSeq = r.seq; }
+      else {
+        for (const ev of r.events) {
+          evSeq = Math.max(evSeq, ev.seq);
+          let d; try { d = JSON.parse(ev.data); } catch (e) { continue; }
+          handleEvent(d, ev.from);
+        }
+      }
+    } catch (e) { /* servidor ocupado */ }
+    setTimeout(pollEvents, 600);
+  }
+
+  function handleEvent(d, from) {
+    if (!d || typeof d.type !== 'string') return;
+    const who = d.singer ? String(d.singer.name || '').slice(0, 24) : '';
+    switch (d.type) {
+      case 'hello':
+        toast('📱 ' + (who || 'Um celular') + ' conectou');
+        if (who) findOrCreateProfile(who, d.singer.emoji);
+        break;
+      case 'queue_add': {
+        const s = S.byId.get(d.songId);
+        if (!s) return;
+        const p = findOrCreateProfile(who, d.singer && d.singer.emoji);
+        enqueue(s, p, { from: 'phone', cid: d.cid });
+        break;
+      }
+      case 'queue_remove':
+        removeFromQueue(d.qid);
+        if (current === 'queue' || current === 'home') rerender();
+        break;
+      case 'emoji':
+        if (typeof d.e === 'string' && d.e.length <= 8) {
+          flyEmoji(d.e, who);
+          if (S.perf) S.perf.reactions[d.e] = (S.perf.reactions[d.e] || 0) + 1;
+        }
+        break;
+      case 'vote':
+        if (S.perf && d.perfId === S.perf.id) {
+          const v = Math.max(1, Math.min(10, Number(d.v) || 0));
+          S.perf.votes[d.cid || from] = v;
+          flyEmoji('⭐', (who ? who + ': ' : '') + v);
+        }
+        break;
+      case 'control':
+        if (current === 'player') playerCmd(String(d.action));
+        else if (d.action === 'play' && S.queue.length && current !== 'intro' && current !== 'score') playNext(true);
+        else if (d.action === 'next' && current === 'intro') $('#inGo') && $('#inGo').click();
+        break;
+      case 'lyrics_text':
+        if (W.song && d.songId === W.song.id && current === 'wizard' && !W.sync) {
+          const pm = $('#pasteModal'); if (pm) closeModal(pm);
+          toast('📱 Letra recebida do celular');
+          useLyricsText(String(d.text || ''));
+        }
+        break;
+      case 'uploaded':
+        toast('📥 Recebido: ' + d.file, 3500);
+        onNewFiles();
+        break;
+    }
+  }
+
+  const onNewFiles = debounce(async () => {
+    const before = new Set(S.songs.map((s) => s.id));
+    await loadLibrary(false);
+    const fresh = S.songs.filter((s) => !before.has(s.id));
+    rerender();
+    if (S.settings.autoLyrics) for (const s of fresh) if (s.kind === 'music') await autoLyrics(s, { silent: false });
+  }, 1200);
+
+  function snapshot() {
+    const s = S.now && S.byId.get(S.now.songId);
+    const pub = (it) => { const so = S.byId.get(it.songId); const p = profileOf(it); return { qid: it.qid, songId: it.songId, title: so ? so.title : '?', artist: so ? so.artist : '', singer: { name: p.name, emoji: p.emoji, color: p.color }, cid: it.cid }; };
+    return {
+      app: 'Palco', screen: current, t: Date.now(),
+      now: s ? {
+        perfId: S.perf && S.perf.id, songId: s.id, title: s.title, artist: s.artist, kind: s.kind,
+        singer: (function () { const p = profileOf(S.now); return { name: p.name, emoji: p.emoji, color: p.color }; })(),
+        playing: !video.paused, pos: video.currentTime || 0, dur: video.duration || 0,
+        vocal: engine.vocal, semitones: engine.semitones, canPitch: engine.canShiftPitch
+      } : null,
+      intro: S.introItem ? pub(S.introItem) : null,
+      queue: S.queue.map(pub),
+      wizard: current === 'wizard' && W.song ? { songId: W.song.id, title: W.song.title, artist: W.song.artist } : null,
+      last: S.lastScore
+    };
+  }
+  const publishState = debounce(() => { api.post('/api/state', snapshot()).catch(() => {}); }, 200);
+  setInterval(() => api.post('/api/state', snapshot()).catch(() => {}), 3000);
+
+  function publishLibrary() {
+    const lib = S.songs.map((s) => ({ id: s.id, t: s.title, a: s.artist, c: s.code, k: s.kind, l: s.lyr ? 1 : 0, f: s.folder }));
+    api.post('/api/publiclib', lib).catch(() => {});
+  }
+  const publishLibraryDebounced = debounce(publishLibrary, 1500);
+
+  async function loadInfo() {
+    try { S.info = await api.get('/api/info'); } catch (e) {}
+  }
+
+  // ================================================================== chamadas do Android
+  window.palco = {
+    onBack() {
+      if ($('#modals .modal')) { closeModal(); return true; }
+      if (goBack()) return true;
+      if (current !== 'home') { goHome(); return true; }
+      confirmModal('Sair do Palco?', '', 'Sair', () => { if (NATIVE) NATIVE.exit(); }, 'Ficar');
+      return true;
+    },
+    onKey(name) {
+      if (current === 'player') {
+        if (name === 'menu') { if (P.el.classList.contains('controls-on')) hideControls(); else showControls(); return; }
+        const map = { playpause: 'playpause', play: 'play', pause: 'pause', next: 'next', ff: 'seek+', rew: 'seek-', prev: 'restart', stop: 'stop' };
+        if (map[name]) playerCmd(map[name]);
+        return;
+      }
+      if (current === 'wizard' && W.sync && (name === 'playpause' || name === 'play' || name === 'pause')) { $('#syPause') && $('#syPause').click(); return; }
+      if (current === 'intro' && (name === 'playpause' || name === 'play')) { $('#inGo') && $('#inGo').click(); return; }
+      if (name === 'menu' && current !== 'player') { show('settings'); return; }
+      if ((name === 'playpause' || name === 'play') && S.queue.length) playNext(true);
+    },
+    onImportProgress(name, i, n) { toast('📥 Copiando ' + i + '/' + n + ': ' + name, 6000); },
+    async onImportDone(n) {
+      if (n > 0) { toast('✅ ' + n + ' arquivo(s) adicionados'); onNewFiles(); }
+      else if (n < 0) toast('Este aparelho não tem seletor de arquivos. Use o celular.');
+    },
+    onMicPermission(ok) { if (!ok) toast('Sem permissão de microfone'); },
+    async onStoragePermission(ok) {
+      if (ok) { await loadLibrary(true); rerender(); toast(S.songs.length + ' músicas encontradas'); }
+      else toast('Sem acesso aos arquivos, só as músicas enviadas pelo celular aparecem', 5000);
+    },
+    onAppPause() { if (current === 'player' && !video.paused) video.pause(); },
+    call(name, el) { if (ACTIONS[name]) ACTIONS[name](el); }
+  };
+
+  // ================================================================== início
+  async function boot() {
+    if (IS_TV) document.body.classList.add('kb', 'tv');
+    const [settings, profiles, meta, ranking, history, queue] = await Promise.all([
+      store.load('settings', {}), store.load('profiles', []), store.load('meta', {}),
+      store.load('ranking', []), store.load('history', []), store.load('queue', [])
+    ]);
+    S.settings = Object.assign({}, DEFAULTS, settings);
+    S.profiles = profiles; S.meta = meta; S.ranking = ranking; S.history = history; S.queue = queue;
+    await Promise.all([loadInfo(), loadLibrary(false)]);
+    S.queue = S.queue.filter((it) => S.byId.has(it.songId));
+    show('home');
+    pollEvents();
+    setInterval(loadInfo, 30000);
+    if (S.settings.useMic && !IS_TV) enableMic().then((ok) => { if (!ok) { S.settings.useMic = false; saveSettings(); } });
+  }
+  if (params.get('debug')) window.__palco = { S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
+  boot();
+})();

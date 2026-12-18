@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0818">
+<title>Palco Karaokê · Controle</title>
+<style>
+  :root { --bg:#0b0818; --s:#171231; --s2:#221b47; --line:rgba(255,255,255,.09); --t:#f5f3ff; --m:#a7a3c7; --a:#a855f7; --p:#ec4899; --g:#fbbf24; --ok:#34d399;
+    --grad:linear-gradient(135deg,#7c3aed,#c026d3 55%,#ec4899); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--t); font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif; }
+  body { padding:0 0 calc(76px + env(safe-area-inset-bottom)); min-height:100vh;
+    background: radial-gradient(90vw 60vw at 100% -10%, rgba(192,38,211,.25), transparent 60%), var(--bg); background-attachment: fixed; }
+  button { font:inherit; color:inherit; border:0; cursor:pointer; }
+  input, textarea { font:inherit; }
+  .hidden { display:none !important; }
+  header { position:sticky; top:0; z-index:5; padding:14px 16px 10px; background:rgba(11,8,24,.92); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:900; font-size:20px; letter-spacing:-.02em; }
+  .brand b { background:var(--grad); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .brand .me { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:14px; font-weight:700; background:var(--s2); padding:6px 12px 6px 6px; border-radius:999px; }
+  .av { width:30px; height:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:17px; flex:0 0 auto; }
+  .now { margin-top:10px; display:flex; gap:10px; align-items:center; background:var(--s); border:1px solid var(--line); border-radius:14px; padding:10px 12px; }
+  .now .tx { flex:1; min-width:0; }
+  .now .t { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .now .s { color:var(--m); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:4px; background:rgba(255,255,255,.12); border-radius:9px; overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; width:0; background:var(--grad); transition:width 1s linear; }
+  .live { font-size:10px; font-weight:900; letter-spacing:.1em; background:#dc2626; padding:3px 6px; border-radius:5px; }
+  main { padding:16px; }
+  h2 { margin:6px 0 12px; font-size:22px; letter-spacing:-.02em; }
+  .search { position:sticky; top:var(--hh,120px); z-index:4; margin:-16px -16px 12px; padding:12px 16px; background:linear-gradient(var(--bg) 70%, transparent); }
+  .input { width:100%; background:var(--s); border:1px solid rgba(255,255,255,.14); color:var(--t); border-radius:14px; padding:14px 16px; font-size:16px; outline:none; }
+  .input:focus { border-color:var(--a); }
+  textarea.input { min-height:180px; resize:vertical; }
+  .list { display:flex; flex-direction:column; gap:8px; }
+  .item { display:flex; align-items:center; gap:12px; background:var(--s); border:1px solid var(--line); border-radius:14px; padding:10px 12px; text-align:left; width:100%; }
+  .item .art { width:46px; height:46px; border-radius:11px; display:flex; align-items:center; justify-content:center; font-weight:900; flex:0 0 auto; }
+  .item .tx { flex:1; min-width:0; }
+  .item .t { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .a { color:var(--m); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .add { font-size:22px; width:40px; height:40px; border-radius:50%; background:var(--s2); flex:0 0 auto; }
+  .item.added .add { background:var(--ok); }
+  .pill { font-size:10px; font-weight:800; padding:2px 7px; border-radius:99px; background:rgba(124,58,237,.8); margin-left:4px; vertical-align:middle; text-transform:uppercase; }
+  .pill.m { background:linear-gradient(135deg,#db2777,#f59e0b); }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:14px 18px; border-radius:14px; background:var(--s2); font-weight:700; font-size:16px; }
+  .btn.p { background:var(--grad); }
+  .btn.sm { padding:8px 12px; font-size:13px; border-radius:10px; }
+  .btn.d { background:rgba(248,113,113,.18); color:#fecaca; }
+  .btn:active { transform:scale(.97); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .emojis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  .emojis button { font-size:34px; padding:14px 0; border-radius:16px; background:var(--s); border:1px solid var(--line); transition:transform .1s; }
+  .emojis button:active { transform:scale(1.25); background:var(--s2); }
+  .votes { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  .votes button { padding:14px 0; border-radius:12px; background:var(--s); border:1px solid var(--line); font-weight:900; font-size:18px; }
+  .votes button.on { background:var(--g); color:#221600; }
+  .card { background:var(--s); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
+  .card h3 { margin:0 0 6px; }
+  .muted { color:var(--m); }
+  .ctl-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+  .ctl-row .lbl { font-weight:700; }
+  .ctl-row .lbl b { color:var(--g); }
+  nav.tabs { position:fixed; left:0; right:0; bottom:0; z-index:6; display:grid; grid-template-columns:repeat(5,1fr); background:rgba(15,11,32,.97); border-top:1px solid var(--line); padding:6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  nav.tabs button { background:none; display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--m); padding:6px 0; border-radius:12px; }
+  nav.tabs button span { font-size:22px; }
+  nav.tabs button.on { color:#fff; background:var(--s2); }
+  .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:20; display:flex; align-items:flex-end; }
+  .sheet { width:100%; background:#1a1438; border-radius:22px 22px 0 0; padding:20px 18px calc(20px + env(safe-area-inset-bottom)); animation:up .2s ease; max-height:90vh; overflow:auto; }
+  @keyframes up { from { transform:translateY(40%); opacity:0; } }
+  .ems { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; margin:10px 0 16px; }
+  .ems button { font-size:24px; padding:6px 0; border-radius:10px; background:var(--s); border:2px solid transparent; }
+  .ems button.on { border-color:var(--g); }
+  #toast { position:fixed; left:50%; top:16px; transform:translate(-50%,-160%); z-index:30; background:#241c4d; border:1px solid rgba(255,255,255,.15); padding:10px 18px; border-radius:999px; font-weight:700; transition:transform .25s; max-width:92vw; text-align:center; }
+  #toast.show { transform:translate(-50%,0); }
+  .up-item { display:flex; flex-direction:column; gap:6px; background:var(--s); border-radius:12px; padding:10px 12px; }
+  .up-item .n { font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .drop { border:2px dashed rgba(255,255,255,.2); border-radius:18px; padding:28px 16px; text-align:center; margin-bottom:14px; }
+  .empty { text-align:center; color:var(--m); padding:30px 10px; }
+  .empty div { font-size:40px; }
+  .offline { background:#7f1d1d; color:#fff; text-align:center; padding:6px; font-size:13px; font-weight:700; }
+</style>
+</head>
+<body>
+<div class="offline hidden" id="offline">Sem conexão com o Palco. Confira se o celular está no mesmo Wi-Fi.</div>
+<header id="hdr">
+  <div class="brand">🎤 <span><b>Palco</b> Karaokê</span><button class="me" id="meBtn"><span class="av" id="meAv"></span><span id="meName"></span></button></div>
+  <div class="now hidden" id="nowBox"><span class="av" id="nowAv"></span><div class="tx"><div class="t" id="nowT"></div><div class="s" id="nowS"></div><div class="bar"><i id="nowBar"></i></div></div><span class="live">AO VIVO</span></div>
+</header>
+
+<main>
+  <section data-tab="musicas">
+    <div class="search"><input class="input" id="q" type="search" placeholder="🔎 Música, artista ou código" autocomplete="off"></div>
+    <div class="list" id="songs"></div>
+  </section>
+
+  <section data-tab="fila" class="hidden">
+    <h2>📋 Fila</h2>
+    <div class="list" id="queue"></div>
+  </section>
+
+  <section data-tab="reagir" class="hidden">
+    <h2>❤️ Reagir</h2>
+    <p class="muted" style="margin-top:-6px">Toque para mandar na tela!</p>
+    <div class="emojis" id="emojis"></div>
+    <div class="card" id="voteCard" style="margin-top:16px">
+      <h3>⭐ Sua nota para <span id="voteWho"></span></h3>
+      <p class="muted" style="margin:0 0 12px" id="voteInfo">Vale para o ranking.</p>
+      <div class="votes" id="votes"></div>
+    </div>
+  </section>
+
+  <section data-tab="controle" class="hidden">
+    <h2>🎛 Controle</h2>
+    <div class="card">
+      <div class="grid3" style="margin-bottom:12px">
+        <button class="btn" data-c="restart">↺ Início</button>
+        <button class="btn p" data-c="playpause" id="ppBtn">⏯ Pausar</button>
+        <button class="btn" data-c="next">⏭ Próxima</button>
+      </div>
+      <div class="ctl-row"><button class="btn sm" data-c="vocal-">−</button><span class="lbl">🎙 Voz original <b id="vocV">—</b></span><button class="btn sm" data-c="vocal+">+</button></div>
+      <div class="ctl-row" id="pitchRow"><button class="btn sm" data-c="pitch-">♭</button><span class="lbl">🎵 Tom <b id="pitV">0</b></span><button class="btn sm" data-c="pitch+">♯</button></div>
+      <div class="ctl-row"><button class="btn sm" data-c="seek-">⏪ 10s</button><button class="btn sm" data-c="channel">🎧 Canal</button><button class="btn sm" data-c="seek+">10s ⏩</button></div>
+      <button class="btn d" data-c="stop" style="width:100%;margin-top:6px">■ Parar música</button>
+    </div>
+    <div class="card" id="lyrCard">
+      <h3>📝 Enviar letra</h3>
+      <p class="muted" id="lyrInfo" style="margin:0 0 10px">Abra “Transformar em karaokê” de uma música na TV e cole a letra aqui.</p>
+      <textarea class="input" id="lyrText" placeholder="Cole a letra (uma frase por linha). Aceita também LRC com tempos."></textarea>
+      <button class="btn p" id="lyrSend" style="width:100%;margin-top:10px">Enviar letra para a TV</button>
+    </div>
+  </section>
+
+  <section data-tab="enviar" class="hidden">
+    <h2>⬆️ Enviar músicas</h2>
+    <div class="drop">
+      <div style="font-size:40px">📤</div>
+      <p class="muted">Vídeos (MP4, MKV, WEBM) ou músicas (MP3, M4A…). Arquivos .lrc com o mesmo nome viram letra.</p>
+      <label class="btn p" style="display:inline-flex">Escolher arquivos<input type="file" id="files" multiple accept="video/*,audio/*,.lrc,.mp4,.mkv,.webm,.mp3,.m4a" class="hidden"></label>
+    </div>
+    <p class="muted" style="font-size:13px">Música normal vira karaokê sozinha: a voz é removida na hora e o Palco busca a letra sincronizada na internet.</p>
+    <div class="list" id="uploads"></div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs">
+  <button data-go="musicas"><span>🎵</span>Músicas</button>
+  <button data-go="fila"><span>📋</span>Fila</button>
+  <button data-go="reagir"><span>❤️</span>Reagir</button>
+  <button data-go="controle"><span>🎛</span>Controle</button>
+  <button data-go="enviar"><span>⬆️</span>Enviar</button>
+</nav>
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.prototype.slice.call(document.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const EMOJIS = ['🎤','😎','🦄','🐱','🐶','🦊','🐼','🐸','🌟','🔥','🎸','🎧','👑','💃','🕺','🤠','👽','🤖','🐯','🦁','🐵','🍀','🌈','⚡','🌻','🍉','🐙','🦋'];
+  const REACT = ['👏','😍','🔥','😂','🎉','👍','😮','🤘','💃','🥳','😢','🙈'];
+  const COLORS = ['#7c3aed','#db2777','#f59e0b','#10b981','#0ea5e9','#ef4444','#8b5cf6','#14b8a6'];
+
+  let cid = localStorage.getItem('palco.cid');
+  if (!cid) { cid = Math.random().toString(36).slice(2, 12); localStorage.setItem('palco.cid', cid); }
+  let me = JSON.parse(localStorage.getItem('palco.me') || 'null');
+  let lib = [], state = {}, added = new Set(), voted = JSON.parse(localStorage.getItem('palco.voted') || '{}');
+
+  function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function art(k) { const h = hash(k || 'x'), a = h % 360, b = (a + 50) % 360; return 'background:linear-gradient(135deg,hsl(' + a + ',70%,42%),hsl(' + b + ',75%,30%))'; }
+  function ini(t) { const w = String(t || '?').trim().split(/\s+/); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase(); }
+  let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2200); }
+  function vibrate(ms) { try { navigator.vibrate && navigator.vibrate(ms || 15); } catch (e) {} }
+
+  async function send(data) {
+    data.cid = cid;
+    data.singer = me ? { name: me.name, emoji: me.emoji } : null;
+    try {
+      const r = await fetch('/api/remote/event', { method: 'POST', body: JSON.stringify(data) });
+      if (!r.ok) throw 0;
+      return true;
+    } catch (e) { toast('Sem conexão com a TV'); return false; }
+  }
+
+  // ---------- perfil
+  function renderMe() {
+    if (!me) return;
+    $('#meAv').textContent = me.emoji;
+    $('#meAv').style.background = me.color;
+    $('#meName').textContent = me.name;
+  }
+  function editMe(first) {
+    const cur = me || { name: '', emoji: EMOJIS[Math.floor(Math.random() * 10)], color: COLORS[Math.floor(Math.random() * COLORS.length)] };
+    const bg = document.createElement('div');
+    bg.className = 'sheet-bg';
+    bg.innerHTML = '<div class="sheet"><h2>' + (first ? '👋 Bem-vindo ao Palco!' : 'Seu perfil') + '</h2><p class="muted" style="margin-top:-6px">Seu nome aparece na TV quando for a sua vez.</p>' +
+      '<input class="input" id="nm" maxlength="24" placeholder="Seu nome" value="' + esc(cur.name) + '">' +
+      '<div class="ems">' + EMOJIS.map((e) => '<button data-e="' + e + '" class="' + (e === cur.emoji ? 'on' : '') + '">' + e + '</button>').join('') + '</div>' +
+      '<button class="btn p" id="ok" style="width:100%">Pronto</button></div>';
+    document.body.appendChild(bg);
+    bg.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => { cur.emoji = b.dataset.e; bg.querySelectorAll('[data-e]').forEach((x) => x.classList.toggle('on', x === b)); });
+    bg.querySelector('#ok').onclick = () => {
+      const n = bg.querySelector('#nm').value.trim();
+      if (!n) { bg.querySelector('#nm').focus(); return; }
+      cur.name = n; me = cur;
+      localStorage.setItem('palco.me', JSON.stringify(me));
+      bg.remove(); renderMe();
+      send({ type: 'hello' });
+    };
+    if (!first) bg.addEventListener('click', (e) => { if (e.target === bg) bg.remove(); });
+  }
+  $('#meBtn').onclick = () => editMe(false);
+
+  // ---------- abas
+  function go(tab) {
+    if (tab === 'letra') tab = 'controle';
+    $$('section[data-tab]').forEach((s) => s.classList.toggle('hidden', s.dataset.tab !== tab));
+    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.go === tab));
+    if (location.hash.slice(1) !== tab) history.replaceState(null, '', '#' + tab);
+    window.scrollTo(0, 0);
+    if (tab === 'controle' && state.wizard) setTimeout(() => $('#lyrText').focus(), 100);
+  }
+  $$('#tabs button').forEach((b) => b.onclick = () => go(b.dataset.go));
+
+  // ---------- músicas
+  function renderSongs() {
+    const q = norm($('#q').value).trim();
+    let list = lib;
+    if (q) {
+      const terms = q.split(/\s+/);
+      list = lib.filter((s) => { const h = s._s || (s._s = norm([s.t, s.a, s.c, s.f].join(' '))); return terms.every((t) => h.indexOf(t) >= 0); });
+      list.sort((a, b) => (b.c === q) - (a.c === q) || (norm(b.t).startsWith(q)) - (norm(a.t).startsWith(q)));
+    }
+    const total = list.length;
+    list = list.slice(0, 150);
+    $('#songs').innerHTML = list.length ? list.map((s) =>
+      '<button class="item' + (added.has(s.id) ? ' added' : '') + '" data-id="' + esc(s.id) + '"><div class="art" style="' + art(s.a + s.t) + '">' + esc(ini(s.t)) + '</div>' +
+      '<div class="tx"><div class="t">' + esc(s.t) + (s.k === 'karaoke' ? '<span class="pill">karaokê</span>' : s.l ? '<span class="pill m">✨</span>' : '') + '</div><div class="a">' + esc(s.a || '—') + (s.c ? ' · ' + esc(s.c) : '') + '</div></div>' +
+      '<span class="add">' + (added.has(s.id) ? '✓' : '＋') + '</span></button>').join('') +
+      (total > 150 ? '<p class="muted" style="text-align:center">+' + (total - 150) + ' músicas: refine a busca</p>' : '')
+      : '<div class="empty"><div>🎵</div>' + (lib.length ? 'Nada encontrado' : 'A biblioteca está vazia. Envie músicas na aba ⬆️ Enviar.') + '</div>';
+  }
+  $('#q').addEventListener('input', renderSongs);
+  $('#songs').addEventListener('click', async (e) => {
+    const it = e.target.closest('[data-id]');
+    if (!it) return;
+    if (!me) { editMe(true); return; }
+    const s = lib.find((x) => x.id === it.dataset.id);
+    if (!s) return;
+    vibrate(20);
+    if (await send({ type: 'queue_add', songId: s.id })) {
+      added.add(s.id); renderSongs();
+      toast('✓ ' + s.t + ' na fila!');
+    }
+  });
+  async function loadLib() {
+    try { lib = await (await fetch('/api/remote/library', { cache: 'no-store' })).json(); renderSongs(); } catch (e) {}
+  }
+
+  // ---------- fila
+  function renderQueue() {
+    const q = state.queue || [];
+    const intro = state.intro;
+    const all = (intro ? [intro] : []).concat(q);
+    $('#queue').innerHTML = all.length ? all.map((it, i) =>
+      '<div class="item"><span style="width:22px;text-align:center;font-weight:900;color:var(--m)">' + (i + 1) + '</span><span class="av" style="background:' + esc(it.singer.color) + '">' + esc(it.singer.emoji) + '</span>' +
+      '<div class="tx"><div class="t">' + esc(it.title) + '</div><div class="a">' + esc(it.singer.name) + (it.artist ? ' · ' + esc(it.artist) : '') + (i === 0 && intro ? ' · chamando agora' : '') + '</div></div>' +
+      (it.cid === cid && !(i === 0 && intro) ? '<button class="btn sm d" data-rm="' + esc(it.qid) + '">Tirar</button>' : '') + '</div>').join('')
+      : '<div class="empty"><div>📋</div>Fila vazia. Escolha uma música na aba 🎵!</div>';
+  }
+  $('#queue').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rm]');
+    if (b && await send({ type: 'queue_remove', qid: b.dataset.rm })) toast('Removida da fila');
+  });
+
+  // ---------- reagir
+  $('#emojis').innerHTML = REACT.map((e) => '<button data-r="' + e + '">' + e + '</button>').join('');
+  let lastEmoji = 0;
+  $('#emojis').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-r]');
+    if (!b) return;
+    const now = Date.now();
+    if (now - lastEmoji < 350) return;
+    lastEmoji = now;
+    vibrate(10);
+    send({ type: 'emoji', e: b.dataset.r });
+  });
+  function renderVote() {
+    const n = state.now;
+    const card = $('#voteCard');
+    if (!n || !n.perfId) { card.style.opacity = .5; $('#voteWho').textContent = '…'; $('#voteInfo').textContent = 'Quando alguém estiver cantando, vote aqui.'; $('#votes').innerHTML = ''; return; }
+    card.style.opacity = 1;
+    $('#voteWho').textContent = n.singer.emoji + ' ' + n.singer.name;
+    $('#voteInfo').textContent = n.title + ' · vale para o ranking';
+    const mine = voted[n.perfId];
+    $('#votes').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => '<button data-v="' + v + '" class="' + (mine === v ? 'on' : '') + '">' + v + '</button>').join('');
+  }
+  $('#votes').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b || !state.now) return;
+    const v = +b.dataset.v, pid = state.now.perfId;
+    vibrate(25);
+    if (await send({ type: 'vote', perfId: pid, v })) {
+      voted[pid] = v;
+      const keys = Object.keys(voted); if (keys.length > 50) delete voted[keys[0]];
+      localStorage.setItem('palco.voted', JSON.stringify(voted));
+      renderVote(); toast('⭐ Nota ' + v + ' enviada!');
+    }
+  });
+
+  // ---------- controle
+  $$('[data-c]').forEach((b) => b.onclick = () => { vibrate(12); send({ type: 'control', action: b.dataset.c }); setTimeout(poll, 400); });
+  function renderControl() {
+    const n = state.now;
+    $('#vocV').textContent = n ? Math.round(n.vocal * 100) + '%' : '—';
+    $('#pitV').textContent = n ? (n.semitones > 0 ? '+' : '') + n.semitones : '0';
+    $('#pitchRow').classList.toggle('hidden', !!n && !n.canPitch);
+    $('#ppBtn').textContent = n && !n.playing ? '▶ Tocar' : '⏸ Pausar';
+    const w = state.wizard;
+    $('#lyrInfo').innerHTML = w ? 'A TV está preparando: <b>' + esc(w.title) + '</b>' + (w.artist ? ' — ' + esc(w.artist) : '') : 'Abra “Transformar em karaokê” de uma música na TV e cole a letra aqui.';
+    $('#lyrSend').disabled = !w;
+    $('#lyrSend').style.opacity = w ? 1 : .5;
+  }
+  $('#lyrSend').onclick = async () => {
+    const w = state.wizard, t = $('#lyrText').value;
+    if (!w) { toast('Abra a música na TV primeiro'); return; }
+    if (!t.trim()) { toast('Cole a letra'); return; }
+    if (await send({ type: 'lyrics_text', songId: w.songId, text: t.slice(0, 60000) })) { toast('📝 Letra enviada! Continue na TV.'); $('#lyrText').value = ''; }
+  };
+
+  // ---------- enviar arquivos
+  $('#files').addEventListener('change', async (e) => {
+    const files = Array.prototype.slice.call(e.target.files || []);
+    e.target.value = '';
+    for (const f of files) await upload(f);
+  });
+  function upload(f) {
+    return new Promise((resolve) => {
+      const row = document.createElement('div');
+      row.className = 'up-item';
+      row.innerHTML = '<div class="n">' + esc(f.name) + '</div><div class="bar"><i></i></div><div class="muted" style="font-size:12px">Enviando…</div>';
+      $('#uploads').prepend(row);
+      const bar = row.querySelector('i'), st = row.querySelector('.muted');
+      const x = new XMLHttpRequest();
+      x.open('POST', '/api/remote/upload?name=' + encodeURIComponent(f.name));
+      x.upload.onprogress = (ev) => { if (ev.lengthComputable) { const p = ev.loaded / ev.total * 100; bar.style.width = p + '%'; st.textContent = Math.round(p) + '% · ' + (ev.loaded / 1048576).toFixed(1) + ' de ' + (ev.total / 1048576).toFixed(1) + ' MB'; } };
+      x.onload = () => {
+        if (x.status === 200) { bar.style.width = '100%'; st.textContent = '✅ Recebido pela TV'; setTimeout(loadLib, 2500); }
+        else { let m = 'Erro'; try { m = JSON.parse(x.responseText).error; } catch (e) {} st.textContent = '❌ ' + m; }
+        resolve();
+      };
+      x.onerror = () => { st.textContent = '❌ Falha de conexão'; resolve(); };
+      x.send(f);
+    });
+  }
+
+  // ---------- estado
+  let fails = 0;
+  async function poll() {
+    try {
+      const r = await fetch('/api/state', { cache: 'no-store' });
+      state = await r.json();
+      fails = 0;
+      $('#offline').classList.add('hidden');
+    } catch (e) {
+      if (++fails > 2) $('#offline').classList.remove('hidden');
+      return;
+    }
+    const n = state.now;
+    $('#nowBox').classList.toggle('hidden', !n);
+    if (n) {
+      $('#nowAv').textContent = n.singer.emoji; $('#nowAv').style.background = n.singer.color;
+      $('#nowT').textContent = n.title + (n.artist ? ' — ' + n.artist : '');
+      $('#nowS').textContent = '🎤 ' + n.singer.name + (n.playing ? '' : ' · pausado');
+      $('#nowBar').style.width = n.dur ? (n.pos / n.dur * 100) + '%' : '0';
+    }
+    document.documentElement.style.setProperty('--hh', $('#hdr').offsetHeight + 'px');
+    renderQueue(); renderVote(); renderControl();
+  }
+
+  // ---------- início
+  renderMe();
+  go((location.hash || '#musicas').slice(1) || 'musicas');
+  if (!me) editMe(true); else send({ type: 'hello' });
+  loadLib(); poll();
+  setInterval(poll, 1500);
+  setInterval(loadLib, 30000);
+  window.addEventListener('hashchange', () => go(location.hash.slice(1)));
+})();
+</script>
+</body>
+</html>
