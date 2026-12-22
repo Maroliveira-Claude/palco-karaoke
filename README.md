@@ -1,8 +1,9 @@
 # Palco Karaokê — guia rápido
 
-App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo).
+App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
-O APK pronto está em [`PalcoKaraoke.apk`](PalcoKaraoke.apk).
+- Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
+- Linux: [`dist/palco-karaoke-linux-1.0.0.tar.gz`](dist/palco-karaoke-linux-1.0.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -23,6 +24,39 @@ O APK pronto está em [`PalcoKaraoke.apk`](PalcoKaraoke.apk).
 ## Instalar no celular ou tablet Android
 
 Baixe o `PalcoKaraoke.apk` no aparelho, toque nele e permita "instalar apps desta fonte".
+
+## Instalar no Linux (Arch e derivados)
+
+Precisa de **Java 17 ou mais novo** e de um navegador. Com Chromium, Chrome, Brave ou Edge, o app abre numa janela própria. O Firefox também funciona, em tela cheia.
+
+```bash
+sudo pacman -S --needed jre-openjdk chromium
+```
+
+**Opção 1: pacote do pacman (para todos os usuários)**: na pasta que tem o `PKGBUILD` e o `.tar.gz`:
+
+```bash
+makepkg -si
+```
+
+**Opção 2: só para o seu usuário (sem senha de administrador)**:
+
+```bash
+tar xzf palco-karaoke-linux-1.0.0.tar.gz
+cd palco-karaoke-linux-1.0.0
+./instalar.sh
+```
+
+Depois procure **Palco Karaokê** no menu de aplicativos, ou rode `palco-karaoke` no terminal. Fechar a janela encerra o app.
+
+- **Músicas:** o app procura em **Música**, **Vídeos**, **Downloads**, `~/Karaoke` e nos pendrives/HDs (`/run/media/...`). O que você adiciona pelo app ou pelo celular vai para `~/Música/Palco`.
+- **Celular como controle:** funciona igual (QR Code na tela, mesmo Wi-Fi). Se tiver firewall ligado, libere a porta 8320: `sudo ufw allow 8320/tcp` ou `sudo firewall-cmd --add-port=8320/tcp`.
+- **Nota pelo microfone:** ative em **Ajustes**. Usa o microfone padrão do sistema (PipeWire/PulseAudio).
+- **Teclado:** setas e Enter navegam, Esc volta. O mouse também funciona.
+- **Opções:** `palco-karaoke --sem-janela` só liga o servidor (abra `http://127.0.0.1:8320/?device=desktop` em qualquer navegador). `--navegador /caminho` escolhe o navegador. `--porta N` troca a porta.
+- **Dados** (cantores, ranking, letras): `~/.local/share/palco`. Para desinstalar: `sudo pacman -R palco-karaoke` ou `./desinstalar.sh`.
+
+Para gerar o pacote Linux de novo: `./build-linux.sh` (saída em `dist/`).
 
 ## Colocar músicas
 

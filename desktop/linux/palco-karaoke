@@ -1,0 +1,16 @@
+#!/bin/sh
+# Abre o Palco Karaokê (Linux)
+DIR="${PALCO_DIR:-/usr/share/palco-karaoke}"
+[ -f "$DIR/palco-karaoke.jar" ] || DIR="$HOME/.local/share/palco-karaoke"
+if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then JAVA="$JAVA_HOME/bin/java"; else JAVA="$(command -v java)"; fi
+if [ -z "$JAVA" ]; then
+  echo "Java não encontrado. Instale com: sudo pacman -S jre-openjdk" >&2
+  command -v notify-send >/dev/null && notify-send "Palco Karaokê" "Instale o Java: sudo pacman -S jre-openjdk"
+  exit 1
+fi
+# nomes de pastas com acento (Música, Vídeos) exigem UTF-8
+case "$(locale charmap 2>/dev/null)" in
+  UTF-8) ;;
+  *) export LC_ALL=C.UTF-8 ;;
+esac
+exec "$JAVA" -Dsun.jnu.encoding=UTF-8 -Dfile.encoding=UTF-8 -jar "$DIR/palco-karaoke.jar" "$@"

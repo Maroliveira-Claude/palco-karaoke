@@ -10,6 +10,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const params = new URLSearchParams(location.search);
   const IS_TV = params.get('device') === 'tv';
+  const IS_DESKTOP = params.get('device') === 'desktop';
   const NATIVE = window.PalcoNative || null;
   const rid = () => Math.random().toString(36).slice(2, 10);
 
@@ -317,9 +318,9 @@
     back: () => goBack(),
     playQueue: () => playNext(true),
     rescan: async () => { toast('Procurando músicas…'); await loadLibrary(true); toast(S.songs.length + ' músicas encontradas'); rerender(); },
-    pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else toast('Use o celular para enviar músicas'); },
+    pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else if (IS_DESKTOP) pickLocalFiles(); else toast('Use o celular para enviar músicas'); },
     perm: () => { if (NATIVE) NATIVE.requestStoragePermission(); },
-    exit: () => { if (NATIVE) NATIVE.exit(); else closeModal(); }
+    exit: () => { if (NATIVE) NATIVE.exit(); else if (IS_DESKTOP) window.close(); else closeModal(); }
   };
 
   // ---------------------------------------------------------------- início
@@ -621,7 +622,7 @@
   screens.import = {
     render(el) {
       const url = S.info.remote;
-      const canPick = NATIVE && NATIVE.canPickFiles && NATIVE.canPickFiles();
+      const canPick = IS_DESKTOP || (NATIVE && NATIVE.canPickFiles && NATIVE.canPickFiles());
       const pending = S.songs.filter((s) => s.kind === 'music' && !s.lyr).length;
       el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Adicionar músicas</h1></div>' +
         '<div class="panels">' +
@@ -636,6 +637,27 @@
         '</div>';
     }
   };
+
+  // seletor de arquivos no computador (Linux): copia para a pasta do Palco
+  function pickLocalFiles() {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.accept = 'video/*,audio/*,.lrc,.mkv,.webm,.mp4,.mp3,.m4a,.flac,.ogg,.opus,.wav';
+    inp.onchange = async () => {
+      const files = Array.prototype.slice.call(inp.files || []);
+      let ok = 0;
+      for (let i = 0; i < files.length; i++) {
+        toast('📥 Copiando ' + (i + 1) + '/' + files.length + ': ' + files[i].name, 60000);
+        try {
+          const r = await fetch('/api/import?name=' + encodeURIComponent(files[i].name), { method: 'POST', body: files[i] });
+          if (r.ok) ok++;
+        } catch (e) { /* segue para o próximo */ }
+      }
+      window.palco.onImportDone(ok);
+    };
+    inp.click();
+  }
 
   // ================================================================== modais
   function openModal(html, opts) {
@@ -1646,7 +1668,7 @@
       if ($('#modals .modal')) { closeModal(); return true; }
       if (goBack()) return true;
       if (current !== 'home') { goHome(); return true; }
-      confirmModal('Sair do Palco?', '', 'Sair', () => { if (NATIVE) NATIVE.exit(); }, 'Ficar');
+      confirmModal('Sair do Palco?', '', 'Sair', () => { if (NATIVE) NATIVE.exit(); else if (IS_DESKTOP) window.close(); }, 'Ficar');
       return true;
     },
     onKey(name) {

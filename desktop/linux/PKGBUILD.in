@@ -1,0 +1,21 @@
+# Pacote do Palco Karaokê para Arch Linux e derivados
+pkgname=palco-karaoke
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Karaokê com remoção de voz, letras sincronizadas e controle pelo celular"
+arch=('any')
+license=('custom')
+depends=('java-runtime>=17' 'sh')
+optdepends=('chromium: janela própria do app (recomendado)'
+            'firefox: alternativa ao Chromium')
+source=("palco-karaoke-linux-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  cd "$srcdir/palco-karaoke-linux-$pkgver"
+  install -d "$pkgdir/usr/share/palco-karaoke"
+  cp -r palco-karaoke.jar assets "$pkgdir/usr/share/palco-karaoke/"
+  install -Dm755 palco-karaoke "$pkgdir/usr/bin/palco-karaoke"
+  install -Dm644 palco-karaoke.desktop "$pkgdir/usr/share/applications/palco-karaoke.desktop"
+  install -Dm644 palco-karaoke.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/palco-karaoke.png"
+}

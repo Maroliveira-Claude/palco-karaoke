@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Palco Karaokê
+GenericName=Karaokê
+Comment=Karaokê com remoção de voz, letras sincronizadas e controle pelo celular
+Exec=palco-karaoke
+Icon=palco-karaoke
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=karaoke;karaokê;cantar;música;letra;
+StartupWMClass=palco-karaoke
