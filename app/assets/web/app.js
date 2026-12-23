@@ -222,6 +222,7 @@
         const fresh = S.songs.filter((so) => !before.has(so.id));
         if (fresh.length) toast('🎵 ' + (fresh.length === 1 ? 'Nova música: ' + fresh[0].title : mus(fresh.length) + ' novas'));
         if (!$('#modals .modal')) rerender();
+        loadThumbs();
         if (S.settings.autoLyrics) for (const so of fresh) if (so.kind === 'music') autoLyrics(so, { silent: true });
       }
     } catch (e) { /* tenta de novo depois */ }
@@ -265,10 +266,94 @@
     return out.slice(0, limit || 80).map((x) => x[1]);
   }
 
+  // ================================================================== capas (um quadro do próprio vídeo)
+  const THUMB = {};
+  const thumbFail = new Set();
+  let thumbBusy = false;
+  const bgUrl = (u) => "background-image:url('" + u + "')";
+
+  function applyThumb(id) {
+    const u = THUMB[id];
+    if (!u) return;
+    $$('[data-song="' + id + '"] .art, [data-thumb="' + id + '"]').forEach((el) => { el.style.backgroundImage = "url('" + u + "')"; el.classList.add('thumb'); });
+  }
+
+  async function loadThumbs() {
+    const list = S.songs.filter((so) => so.type === 'video' && !THUMB[so.id]);
+    for (let i = 0; i < list.length; i += 8) {
+      await Promise.all(list.slice(i, i + 8).map(async (so) => {
+        const t = await store.loadText('thumb_' + so.id);
+        if (t && t.indexOf('data:image/') === 0) { THUMB[so.id] = t; applyThumb(so.id); }
+      }));
+    }
+    thumbWorker();
+  }
+
+  function makeThumb(so) {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto'; v.playsInline = true;
+      let tries = 0, done = false;
+      const fin = (u) => { if (done) return; done = true; clearTimeout(to); v.removeAttribute('src'); v.load(); resolve(u); };
+      const to = setTimeout(() => fin(null), 15000);
+      v.onloadedmetadata = () => {
+        const d = isFinite(v.duration) ? v.duration : 30;
+        v.currentTime = Math.min(Math.max(4, d * 0.3), Math.max(0, d - 1));
+      };
+      v.onseeked = () => {
+        try {
+          const W = 512, H = 288, c = document.createElement('canvas');
+          c.width = W; c.height = H;
+          const g = c.getContext('2d');
+          const vw = v.videoWidth || W, vh = v.videoHeight || H;
+          const sc = Math.max(W / vw, H / vh), sw = W / sc, sh = H / sc;
+          g.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+          const px = g.getImageData(0, 0, W, H).data;
+          let lum = 0, n = 0;
+          for (let i = 0; i < px.length; i += 4 * 37) { lum += px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11; n++; }
+          if (lum / n < 22 && tries++ < 2) { v.currentTime = (isFinite(v.duration) ? v.duration : 30) * (tries === 1 ? 0.5 : 0.15); return; }
+          fin(c.toDataURL('image/jpeg', 0.75));
+        } catch (e) { fin(null); }
+      };
+      v.onerror = () => fin(null);
+      v.src = '/media/' + encodeURIComponent(so.id);
+    });
+  }
+
+  async function thumbWorker() {
+    if (thumbBusy) return;
+    thumbBusy = true;
+    try {
+      for (;;) {
+        if (['player', 'score', 'intro'].indexOf(current) >= 0 || (W && W.sync)) { await sleep(3000); continue; }
+        const so = S.songs.find((x) => x.type === 'video' && !THUMB[x.id] && !thumbFail.has(x.id));
+        if (!so) break;
+        const u = await makeThumb(so);
+        if (u) { THUMB[so.id] = u; applyThumb(so.id); store.saveText('thumb_' + so.id, u); }
+        else thumbFail.add(so.id);
+        await sleep(350);
+      }
+    } finally { thumbBusy = false; }
+  }
+
+  // ícone e cor por gênero (nome da pasta)
+  const GENRES = [
+    [/sertanej|moda|caipira|country/i, '🤠', 28], [/rock/i, '🎸', 0], [/pagode|samba/i, '🥁', 45], [/funk/i, '🔊', 300],
+    [/mpb|bossa/i, '🌴', 160], [/gospel|louvor|crist/i, '🙏', 200], [/forr|piseiro|xote|bai[aã]o/i, '🪗', 35], [/infant|crian/i, '🧸', 330],
+    [/internac|ingl|english|pop internac/i, '🌎', 210], [/ax[eé]|carnaval/i, '🎉', 50], [/rom[aâ]nt|love|amor/i, '💘', 340], [/brega|arrocha/i, '💃', 310],
+    [/rap|hip ?hop|trap/i, '🎧', 260], [/eletr|dance|house/i, '⚡', 190], [/pop/i, '🎤', 285], [/natal|christmas/i, '🎄', 130], [/karaok/i, '🎙', 270]
+  ];
+  function genreOf(name) {
+    for (const g of GENRES) if (g[0].test(name)) return { ic: g[1], hue: g[2] };
+    const h = hash(name) % 360;
+    return { ic: '🎵', hue: h };
+  }
+
   // ================================================================== componentes
   function songCard(s, extra) {
+    const t = THUMB[s.id];
     return '<button class="card" data-f data-song="' + esc(s.id) + '">' +
-      '<div class="art" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '<span class="note">♪</span>' +
+      '<div class="art' + (t ? ' thumb' : '') + '" style="' + (t ? bgUrl(t) : artStyle(s.artist + s.title)) + '"><span class="ini">' + esc(initials(s.title)) + '</span><span class="note">♪</span>' +
       '<span class="badge">' + kindPill(s) + '</span>' +
       (s.code ? '<span class="code">' + esc(s.code) + '</span>' : '') +
       (s.fav ? '<span class="fav">❤️</span>' : '') + '</div>' +
@@ -277,7 +362,7 @@
 
   function resultItem(s) {
     return '<button class="result" data-f data-song="' + esc(s.id) + '">' +
-      '<div class="mini-art" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div>' +
+      (THUMB[s.id] ? '<div class="mini-art thumb" style="' + bgUrl(THUMB[s.id]) + '"></div>' : '<div class="mini-art" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div>') +
       '<div class="info"><div class="t ellipsis">' + esc(s.title) + '</div><div class="a ellipsis">' + esc(s.artist || '—') + (s.code ? ' · ' + esc(s.code) : '') + (s.folder ? ' · ' + esc(s.folder) : '') + '</div></div>' +
       '<div class="side">' + (s.fav ? '❤️' : '') + kindPill(s) + '</div></button>';
   }
@@ -379,7 +464,7 @@
       const top = S.songs.filter((s) => s.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 20);
       const needLyrics = S.songs.filter((s) => s.kind === 'music' && !s.lyr).length;
       const folders = {};
-      S.songs.forEach((s) => { const f = s.folder || 'Outras'; folders[f] = (folders[f] || 0) + 1; });
+      S.songs.forEach((s) => { const f = s.folder || 'Minhas músicas'; folders[f] = (folders[f] || 0) + 1; });
       const folderNames = Object.keys(folders).sort((a, b) => folders[b] - folders[a]);
       const greet = (() => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; })();
       const lines = ['Hoje é dia de cantar sem medo!', 'Solta a voz, o palco é seu!', 'Quem vai abrir o show hoje?', 'Hoje pode ser o seu recorde!'];
@@ -398,7 +483,10 @@
         html += '<div class="panel" style="margin-bottom:1.4rem;display:flex;gap:1rem;align-items:center"><div style="flex:1"><h3>Permita o acesso aos arquivos</h3><p style="margin:0">O Palco precisa dessa permissão para encontrar suas músicas no aparelho, no pendrive e no cartão.</p></div><button class="btn primary" data-f data-autofocus data-act="perm">Permitir</button></div>';
       }
 
-      html += '<div class="hero"><div class="txt"><div class="kicker">' + greet + ' 🎶</div><h2>' + esc(lines[new Date().getDate() % lines.length]) + '</h2>' +
+      const feat = featuredSongs();
+      if (feat.length) {
+        html += heroHtml(feat, HERO.i % feat.length, remote, q);
+      } else html += '<div class="hero"><div class="txt"><div class="kicker">' + greet + ' 🎶</div><h2>' + esc(lines[new Date().getDate() % lines.length]) + '</h2>' +
         '<p>' + mus(S.songs.length) + ' na biblioteca' + (q ? ' · <b>' + q + ' na fila</b>' : '') + (needLyrics ? ' · ' + needLyrics + ' para transformar em karaokê' : '') + '</p>' +
         '<div class="actions">' +
         (q ? '<button class="btn primary big" data-f data-autofocus data-act="playQueue">▶ Começar a fila</button>' : '<button class="btn primary big" data-f data-autofocus data-act="go" data-to="search">🎤 Escolher música</button>') +
@@ -427,16 +515,80 @@
       if (top.length) html += row('🔥 Mais cantadas', top.map((s) => songCard(s, s.plays + 'x')).join(''), null, 'top');
       if (added.length) html += row('🆕 Adicionadas recentemente', added.map((s) => songCard(s)).join(''), null, 'added');
       if (folderNames.length > 1) {
-        html += row('📁 Pastas', folderNames.map((f) => '<button class="card folder" data-f data-act="folder" data-folder="' + esc(f) + '"><div class="art" style="' + artStyle(f) + '">📁</div><div class="meta"><div class="t ellipsis">' + esc(f) + '</div><div class="a">' + mus(folders[f]) + '</div></div></button>').join(''), folderNames.length, 'folders');
+        html += row('🎼 Categorias', folderNames.map((f) => {
+          const g = genreOf(f);
+          return '<button class="card genre" data-f data-act="folder" data-folder="' + esc(f) + '" style="background:linear-gradient(135deg,hsl(' + g.hue + ',75%,45%),hsl(' + ((g.hue + 40) % 360) + ',80%,28%))">' +
+            '<span class="g-ic">' + g.ic + '</span><span class="g-t ellipsis">' + esc(f) + '</span><span class="g-n">' + mus(folders[f]) + '</span></button>';
+        }).join(''), folderNames.length, 'folders');
+      }
+      const artists = {};
+      S.songs.forEach((so) => { if (!so.artist) return; const k = norm(so.artist); (artists[k] = artists[k] || { name: so.artist, songs: [], plays: 0 }).songs.push(so); artists[k].plays += so.plays; });
+      const artList = Object.values(artists).sort((a, b) => (b.plays - a.plays) || (b.songs.length - a.songs.length)).slice(0, 20);
+      if (artList.length > 1) {
+        html += row('🎙 Artistas', artList.map((a) => {
+          const withT = a.songs.find((so) => THUMB[so.id]) || a.songs.find((so) => so.type === 'video');
+          const tu = withT && THUMB[withT.id];
+          return '<button class="artist" data-f data-act="artist" data-artist="' + esc(a.name) + '"><span class="circle' + (tu ? ' thumb' : '') + '" ' + (withT ? 'data-thumb="' + withT.id + '" ' : '') + 'style="' + (tu ? bgUrl(tu) : artStyle(a.name)) + '"><b>' + esc(initials(a.name)) + '</b></span>' +
+            '<span class="an ellipsis">' + esc(a.name) + '</span><span class="ac">' + mus(a.songs.length) + '</span></button>';
+        }).join(''), artList.length, 'artists');
       }
       if (S.songs.length) {
         html += row('🎵 Todas as músicas', S.songs.slice(0, 24).map((s) => songCard(s)).join('') +
           '<button class="card more" data-f data-act="go" data-to="library"><div class="art">Ver todas →</div><div class="meta"><div class="t">' + mus(S.songs.length) + '</div><div class="a">Biblioteca completa</div></div></button>', S.songs.length, 'all');
       }
       el.innerHTML = html;
+      startHeroRotation();
+      thumbWorker();
     }
   };
   ACTIONS.folder = (el) => show('library', { folder: el.dataset.folder });
+  ACTIONS.artist = (el) => { searchState.q = el.dataset.artist; show('search'); };
+
+  // ---------------- destaque rotativo
+  const HERO = { i: 0, timer: null };
+  function featuredSongs() {
+    const pool = [];
+    const add = (so) => { if (so && pool.indexOf(so) < 0) pool.push(so); };
+    S.songs.filter((so) => so.fav && THUMB[so.id]).forEach(add);
+    S.songs.filter((so) => so.plays && THUMB[so.id]).sort((a, b) => b.plays - a.plays).forEach(add);
+    S.songs.filter((so) => THUMB[so.id]).sort((a, b) => b.mtime - a.mtime).forEach(add);
+    S.songs.slice().sort((a, b) => b.mtime - a.mtime).forEach(add);
+    return pool.slice(0, 6);
+  }
+  function heroHtml(feat, i, remote, q) {
+    const so = feat[i];
+    const t = THUMB[so.id];
+    return '<div class="hero feature' + (t ? ' thumb' : '') + '" id="heroBox" data-thumb="' + so.id + '" style="' + (t ? bgUrl(t) : artStyle(so.artist + so.title)) + '">' +
+      '<div class="txt"><div class="kicker">' + (q ? '📋 ' + q + ' na fila · ' : '') + 'Em destaque</div>' +
+      '<h2 class="ellipsis2">' + esc(so.title) + '</h2><p class="hero-artist">' + esc(so.artist || so.folder || '') + '</p>' +
+      '<div class="tags" style="margin-bottom:1.1rem">' + kindPill(so) + (so.plays ? '<span class="pill">' + so.plays + 'x cantada</span>' : '') + '</div>' +
+      '<div class="actions" data-group="hero">' +
+      (q ? '<button class="btn primary big" data-f data-autofocus data-act="playQueue">▶ Começar a fila</button><button class="btn big" data-f data-act="heroSing" data-id="' + so.id + '">🎤 Cantar esta</button>'
+        : '<button class="btn primary big" data-f data-autofocus data-act="heroSing" data-id="' + so.id + '">🎤 Cantar agora</button><button class="btn big" data-f data-act="heroQueue" data-id="' + so.id + '">➕ Pôr na fila</button>') +
+      '</div>' +
+      (feat.length > 1 ? '<div class="dots">' + feat.map((x, k) => '<i class="' + (k === i ? 'on' : '') + '"></i>').join('') + '</div>' : '') +
+      '</div>' +
+      (remote ? '<div class="qr-box"><div class="qr">' + qrImg(remote) + '</div><small>Peça músicas e reaja pelo celular</small></div>' : '') +
+      '</div>';
+  }
+  function startHeroRotation() {
+    clearInterval(HERO.timer);
+    HERO.timer = setInterval(() => {
+      if (current !== 'home' || $('#modals .modal')) return;
+      const box = $('#heroBox');
+      if (!box || box.contains(document.activeElement)) return; // não troca enquanto o foco está no destaque
+      const feat = featuredSongs();
+      if (feat.length < 2) return;
+      HERO.i = (HERO.i + 1) % feat.length;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = heroHtml(feat, HERO.i, S.info.remote, S.queue.length);
+      const nb = tmp.firstChild;
+      nb.classList.add('swap');
+      box.replaceWith(nb);
+    }, 8000);
+  }
+  ACTIONS.heroSing = (el) => { const so = S.byId.get(el.dataset.id); if (so) chooseSinger(so, true); };
+  ACTIONS.heroQueue = (el) => { const so = S.byId.get(el.dataset.id); if (so) chooseSinger(so, false); };
 
   // ---------------------------------------------------------------- busca
   const searchState = { q: '' };
@@ -492,7 +644,7 @@
       else if (libState.filter === 'karaoke') list = list.filter((s) => s.kind === 'karaoke');
       else if (libState.filter === 'music') list = list.filter((s) => s.kind === 'music');
       else if (libState.filter === 'nolyr') list = list.filter((s) => s.kind === 'music' && !s.lyr);
-      else if (libState.filter === 'folder') list = list.filter((s) => (s.folder || 'Outras') === libState.folder);
+      else if (libState.filter === 'folder') list = list.filter((s) => (s.folder || 'Minhas músicas') === libState.folder);
       if (libState.sort === 'artist') list = list.slice().sort((a, b) => norm(a.artist).localeCompare(norm(b.artist)) || norm(a.title).localeCompare(norm(b.title)));
       else if (libState.sort === 'new') list = list.slice().sort((a, b) => b.mtime - a.mtime);
       else if (libState.sort === 'code') list = list.slice().sort((a, b) => (parseInt(a.code, 10) || 1e9) - (parseInt(b.code, 10) || 1e9));
@@ -807,7 +959,7 @@
 
   function songModal(s) {
     const ly = s.kind === 'karaoke' ? '' : s.lyr ? '<span class="pill ok">✓ Letra pronta</span>' : '<span class="pill nolyr">Sem letra ainda</span>';
-    const m = openModal('<div class="song-head"><div class="art-lg" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div><div>' +
+    const m = openModal('<div class="song-head">' + (THUMB[s.id] ? '<div class="art-lg thumb" style="' + bgUrl(THUMB[s.id]) + '"></div>' : '<div class="art-lg" style="' + artStyle(s.artist + s.title) + '">' + esc(initials(s.title)) + '</div>') + '<div>' +
       '<h2>' + esc(s.title) + '</h2><div class="muted">' + esc(s.artist || 'Artista desconhecido') + '</div>' +
       '<div class="tags">' + kindPill(s) + ly + (s.code ? '<span class="pill">Cód. ' + esc(s.code) + '</span>' : '') + (s.folder ? '<span class="pill">📁 ' + esc(s.folder) + '</span>' : '') + (s.plays ? '<span class="pill">' + s.plays + 'x cantada</span>' : '') + '</div></div></div>' +
       '<div class="action-grid">' +
@@ -1914,6 +2066,7 @@
     await Promise.all([loadInfo(), loadLibrary(false)]);
     S.queue = S.queue.filter((it) => S.byId.has(it.songId));
     show('home');
+    loadThumbs();
     pollEvents();
     setInterval(loadInfo, 30000);
     setInterval(autoRefreshLibrary, 15000);

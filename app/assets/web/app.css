@@ -505,3 +505,63 @@ body.in-player #toast.show { transform: translate(-50%, 0); }
   .song-head .art-lg { height: 6.25rem; }
   .p-qr .qr { height: 6.2rem; }
 }
+
+/* ------------------------------------------------------------ capas e tela inicial (1.2) */
+.thumb { background-size: cover !important; background-position: center !important; }
+.card .art.thumb .ini, .card .art.thumb .note { display: none; }
+.card .art.thumb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 45%; background: linear-gradient(0deg, rgba(0,0,0,.55), transparent); }
+.card .art .badge, .card .art .code, .card .art .fav { z-index: 1; }
+.card { width: 13rem; }
+.card .art { aspect-ratio: 16 / 9; }
+
+.hero.feature { min-height: 44vh; align-items: flex-end; padding: 2.4rem 2.6rem; background-color: #140d2c; }
+.hero.feature::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 0;
+  background: linear-gradient(90deg, rgba(7,6,15,.95) 0%, rgba(7,6,15,.78) 38%, rgba(7,6,15,.15) 75%, rgba(7,6,15,.35) 100%),
+              linear-gradient(0deg, rgba(7,6,15,.85) 0%, rgba(7,6,15,0) 55%); }
+.hero.feature::after { display: none; }
+.hero.feature .txt { max-width: 60%; }
+.hero.feature h2 { font-size: 3rem; margin: .3rem 0 .2rem; text-shadow: 0 .3rem 1.6rem rgba(0,0,0,.6); }
+.hero.feature .hero-artist { font-size: 1.3rem; color: #e9d5ff; margin: 0 0 .8rem; font-weight: 600; }
+.hero.feature .kicker { background: rgba(0,0,0,.45); display: inline-block; padding: .25rem .7rem; border-radius: 999px; }
+.hero.feature .qr-box { align-self: flex-end; background: rgba(7,6,15,.6); padding: .7rem; border-radius: 1rem; }
+.hero.feature .qr { width: 7.5rem; height: 7.5rem; }
+.hero.swap { animation: heroIn .6s ease; }
+@keyframes heroIn { from { opacity: .3; } to { opacity: 1; } }
+.ellipsis2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dots { display: flex; gap: .4rem; margin-top: 1.2rem; }
+.dots i { width: .5rem; height: .5rem; border-radius: 999px; background: rgba(255,255,255,.35); transition: width .3s; }
+.dots i.on { width: 1.6rem; background: #fff; }
+
+.card.genre { width: 12rem; height: 7.2rem; border: 0; position: relative; padding: .9rem 1rem; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; color: #fff; }
+.card.genre .g-ic { position: absolute; right: -.3rem; top: -.4rem; font-size: 3.8rem; opacity: .9; transform: rotate(12deg); filter: drop-shadow(0 .3rem .6rem rgba(0,0,0,.35)); }
+.card.genre .g-t { font-weight: 900; font-size: 1.15rem; text-shadow: 0 .1rem .6rem rgba(0,0,0,.4); max-width: 100%; }
+.card.genre .g-n { font-size: .78rem; opacity: .9; font-weight: 600; }
+
+.artist { flex: 0 0 auto; width: 8.4rem; display: flex; flex-direction: column; align-items: center; gap: .45rem; background: none; border: 0; padding: .4rem; border-radius: 1rem; transition: transform .15s; }
+.artist .circle { width: 6.6rem; height: 6.6rem; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.8rem; font-weight: 900; box-shadow: 0 .4rem 1.2rem rgba(0,0,0,.4), inset 0 0 0 3px rgba(255,255,255,.12); }
+.artist .an { font-weight: 700; font-size: .92rem; max-width: 100%; text-align: center; }
+.artist .ac { color: var(--dim); font-size: .75rem; }
+.kb .artist:focus { transform: scale(1.08); box-shadow: none; }
+.kb .artist:focus .circle { box-shadow: 0 0 0 .2rem #fff, 0 .6rem 2rem rgba(168,85,247,.6); }
+
+@supports not (aspect-ratio: 1 / 1) { .card .art { height: 7.3rem; } }
+@media (max-aspect-ratio: 1/1) {
+  .card { width: 11rem; }
+  .hero.feature { min-height: 52vh; padding: 1.4rem; }
+  .hero.feature .txt { max-width: 100%; }
+  .hero.feature h2 { font-size: 2rem; }
+  .hero.feature::before { background: linear-gradient(0deg, rgba(7,6,15,.95) 10%, rgba(7,6,15,.2) 80%); }
+  .card.genre { width: 10rem; height: 6rem; }
+  .artist { width: 6.6rem; }
+  .artist .circle { width: 5.2rem; height: 5.2rem; }
+}
+
+.hero.feature .qr-box { margin-left: auto; }
+.artist .circle.thumb b { display: none; }
+@media (max-aspect-ratio: 1/1) {
+  .hero.feature { min-height: 0; justify-content: flex-end; padding-top: 9rem; }
+  .hero.feature .btn.big { padding: .75rem 1.2rem; font-size: 1rem; }
+  .card.genre .g-ic { font-size: 3rem; }
+}
+
+@media (max-aspect-ratio: 1/1) { .hero.feature { padding: 9rem 1.2rem 1.4rem; } }
