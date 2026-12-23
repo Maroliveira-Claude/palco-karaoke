@@ -180,13 +180,18 @@
   const dirOf = (path) => String(path || '').slice(0, String(path || '').lastIndexOf('/')) || '/';
   function isHidden(r) {
     const h = S.hidden;
-    if (h.songs[r.id]) return true;
+    const when = h.songs[r.id];
+    if (when) {
+      // "true" = ocultada numa versão antiga; número = quando foi ocultada
+      if (typeof when === 'number' && r.mtime > when + 1000) { delete h.songs[r.id]; saveHidden(); }
+      else return true;
+    }
     const d = dirOf(r.path);
     return h.folders.some((f) => d === f || d.indexOf(f + '/') === 0);
   }
   const saveHidden = () => store.save('hidden', () => S.hidden);
   function hideSong(s) {
-    S.hidden.songs[s.id] = true; saveHidden();
+    S.hidden.songs[s.id] = Date.now(); saveHidden();
     S.queue = S.queue.filter((it) => it.songId !== s.id); queueChanged();
     rebuildSongs();
   }
@@ -197,6 +202,7 @@
     rebuildSongs();
     S.queue = S.queue.filter((it) => S.byId.has(it.songId)); queueChanged();
   }
+  function hiddenCount() { return (S.raw || []).filter(isHidden).length; }
   function inUploadDir(s) { const u = S.info.uploadDir; return !!u && String(s.path || '').indexOf(u + '/') === 0; }
 
   function refreshSong(id) {
@@ -343,7 +349,13 @@
     home: () => goHome(),
     back: () => goBack(),
     playQueue: () => playNext(true),
-    rescan: async () => { toast('Procurando músicas…'); await loadLibrary(true); toast(mus(S.songs.length) + (S.songs.length === 1 ? ' encontrada' : ' encontradas')); rerender(); },
+    rescan: async () => {
+      toast('Procurando músicas…');
+      await loadLibrary(true);
+      const hid = hiddenCount();
+      toast(mus(S.songs.length) + (S.songs.length === 1 ? ' na biblioteca' : ' na biblioteca') + (hid ? ' · ' + mus(hid) + (hid === 1 ? ' oculta' : ' ocultas') + ' (Biblioteca → Pastas e ocultas)' : ''), hid ? 6000 : 2600);
+      rerender();
+    },
     pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else if (IS_DESKTOP) pickLocalFiles(); else toast('Use o celular para enviar músicas'); },
     perm: () => { if (NATIVE) NATIVE.requestStoragePermission(); },
     exit: () => { if (NATIVE) NATIVE.exit(); else if (IS_DESKTOP) window.close(); else closeModal(); }
@@ -389,7 +401,13 @@
         (remote ? '<div class="qr-box"><div class="qr">' + qrImg(remote) + '</div><small>Aponte a câmera do celular para pedir músicas e reagir</small></div>' : '') +
         '</div>';
 
-      if (!S.songs.length) {
+      const hidN = hiddenCount();
+      if (!S.songs.length && hidN) {
+        html += '<div class="empty"><div class="big-ic">🙈</div><h3>' + (hidN === 1 ? 'Sua música está oculta' : 'Suas ' + hidN + ' músicas estão ocultas') + '</h3>' +
+          '<p>O Palco encontrou os arquivos, mas eles estão ocultos (música tirada da biblioteca ou pasta oculta).</p>' +
+          '<div class="actions" style="justify-content:center;display:flex;gap:.7rem;flex-wrap:wrap">' +
+          '<button class="btn primary" data-f data-autofocus data-act="go" data-to="folders">👁 Ver pastas e ocultas</button><button class="btn" data-f data-act="rescan">🔄 Procurar de novo</button></div></div>';
+      } else if (!S.songs.length) {
         html += '<div class="empty"><div class="big-ic">🎵</div><h3>Sua biblioteca está vazia</h3>' +
           '<p>Envie vídeos ou músicas pelo celular, conecte um pendrive ou coloque arquivos na pasta <b>Palco</b> do aparelho.</p>' +
           '<div class="actions" style="justify-content:center;display:flex;gap:.7rem;flex-wrap:wrap">' +
@@ -522,9 +540,14 @@
   };
   ACTIONS.toggleFolder = (el) => {
     const hide = el.dataset.hide === '1';
-    setFolderHidden(el.dataset.dir, hide);
-    toast(hide ? '🙈 Pasta oculta' : '👁 Pasta de volta na biblioteca');
-    rerender();
+    const dir = el.dataset.dir;
+    const up = S.info.uploadDir || '';
+    const apply = () => { setFolderHidden(dir, hide); toast(hide ? '🙈 Pasta oculta' : '👁 Pasta de volta na biblioteca'); rerender(); };
+    if (hide && up && (up === dir || up.indexOf(dir + '/') === 0)) {
+      confirmModal('Ocultar esta pasta?', 'É nela que ficam as músicas que você adiciona pelo app e pelo celular (' + up + '). As músicas novas também vão ficar ocultas.', 'Ocultar mesmo assim', apply);
+      return;
+    }
+    apply();
   };
   ACTIONS.unhideSongs = () => { S.hidden.songs = {}; saveHidden(); rebuildSongs(); toast('👁 Músicas de volta na biblioteca'); rerender(); };
 
