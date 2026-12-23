@@ -218,6 +218,7 @@ public class PalcoServer {
             return;
         }
         if (p.startsWith("/media/")) { sendMedia(r, out, p.substring(7)); return; }
+        if (p.startsWith("/api/delete/") && r.method.equals("POST")) { handleDelete(out, p.substring(12)); return; }
         if (p.startsWith("/api/sidecar/")) {
             File f = fileForId(p.substring(13));
             File lrc = f == null ? null : sidecar(f);
@@ -325,6 +326,20 @@ public class PalcoServer {
         pushEvent("server", "{\"type\":\"uploaded\",\"file\":" + q(dest.getName()) + ",\"path\":" + q(dest.getAbsolutePath()) + "}");
         sendJson(out, "{\"ok\":true,\"file\":" + q(dest.getName()) + "}");
         host.log("Recebido: " + dest);
+    }
+
+    /** Apaga um arquivo, mas só se ele estiver dentro da pasta do Palco (para onde vão os envios). */
+    private void handleDelete(OutputStream out, String id) throws IOException {
+        File f = fileForId(id);
+        File up = host.uploadDir();
+        if (f == null || up == null) { sendText(out, 404, "application/json", "{\"error\":\"não encontrado\"}"); return; }
+        String fc = f.getCanonicalPath(), uc = up.getCanonicalPath();
+        if (!fc.startsWith(uc + File.separator)) { sendText(out, 403, "application/json", "{\"error\":\"só arquivos da pasta do Palco podem ser apagados\"}"); return; }
+        File lrc = sidecar(f);
+        boolean ok = f.delete();
+        if (ok && lrc != null) lrc.delete();
+        synchronized (libLock) { libraryJson = null; idToFile.remove(id); }
+        sendJson(out, "{\"ok\":" + ok + "}");
     }
 
     static String sanitizeName(String n) {

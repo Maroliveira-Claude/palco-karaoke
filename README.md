@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.0.1.tar.gz`](dist/palco-karaoke-linux-1.0.1.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.0.2.tar.gz`](dist/palco-karaoke-linux-1.0.2.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.0.1.tar.gz
-cd palco-karaoke-linux-1.0.1
+tar xzf palco-karaoke-linux-1.0.2.tar.gz
+cd palco-karaoke-linux-1.0.2
 ./instalar.sh
 ```
 
@@ -65,6 +65,13 @@ Para gerar o pacote Linux de novo: `./build-linux.sh` (saída em `dist/`).
 - **No celular/tablet:** **Adicionar → Escolher arquivos**.
 
 Nomes no formato `Artista - Música.mp4` ou `00123 - Artista - Música.mp4` (com código) são lidos automaticamente.
+
+## Tirar músicas e pastas da biblioteca
+
+- **Uma música:** abra a música → **🙈 Tirar da biblioteca**. O arquivo continua onde está.
+- **Uma pasta inteira:** **Biblioteca → 📁 Pastas e ocultas → 🙈 Ocultar**. Ocultar uma pasta oculta também as subpastas.
+- **Voltar a mostrar:** na mesma tela, **👁 Mostrar** ou **Mostrar de novo**.
+- **Apagar o arquivo:** só para músicas da pasta do Palco (as que você enviou pelo app ou pelo celular): abra a música → **🗑 Apagar arquivo**.
 
 ## Música normal → karaokê
 
