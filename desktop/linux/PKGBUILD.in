@@ -8,7 +8,9 @@ license=('custom')
 depends=('java-runtime>=17' 'sh')
 optdepends=('chromium: janela própria do app (recomendado)'
             'firefox: alternativa ao Chromium')
-source=("palco-karaoke-linux-$pkgver.tar.gz")
+url="https://github.com/Maroliveira-Claude/palco-karaoke"
+# Usa o arquivo da mesma pasta, se existir; senão baixa do GitHub
+source=("palco-karaoke-linux-$pkgver.tar.gz::$url/raw/main/dist/palco-karaoke-linux-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
 
 package() {

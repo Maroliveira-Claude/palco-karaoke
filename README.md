@@ -33,7 +33,7 @@ Precisa de **Java 17 ou mais novo** e de um navegador. Com Chromium, Chrome, Bra
 sudo pacman -S --needed jre-openjdk chromium
 ```
 
-**Opção 1: pacote do pacman (para todos os usuários)**: na pasta que tem o `PKGBUILD` e o `.tar.gz`:
+**Opção 1: pacote do pacman (para todos os usuários)**: na pasta do `PKGBUILD` (se o `.tar.gz` não estiver junto, ele é baixado do GitHub):
 
 ```bash
 makepkg -si
