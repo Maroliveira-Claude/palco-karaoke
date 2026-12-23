@@ -110,6 +110,12 @@ public class LinuxMain {
                     "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
                     "--disable-features=Translate,MediaRouter", "--start-maximized", "--class=palco-karaoke",
                     "--disable-background-networking", "--disable-component-update", "--disable-sync"));
+            // No Wayland (GNOME) o Chromium ignora --class e a dock mostra um ícone genérico.
+            // Pelo XWayland o nome da janela vira "palco-karaoke" e casa com o atalho.
+            if (System.getenv("WAYLAND_DISPLAY") != null && System.getenv("DISPLAY") != null
+                    && !"wayland".equals(System.getenv("PALCO_OZONE"))) {
+                cmd.add("--ozone-platform=x11");
+            }
         } else if (browser != null) {
             File profile = new File(dataRoot, "janela-firefox");
             profile.mkdirs();
@@ -122,7 +128,8 @@ public class LinuxMain {
                     + "user_pref(\"dom.disable_window_close\", false);\n"
                     + "user_pref(\"dom.allow_scripts_to_close_windows\", true);\n";
             Files.write(new File(profile, "user.js").toPath(), prefs.getBytes(StandardCharsets.UTF_8));
-            cmd.addAll(Arrays.asList(browser, "--new-instance", "--profile", profile.getAbsolutePath(), "--kiosk", url));
+            cmd.addAll(Arrays.asList(browser, "--new-instance", "--name", "palco-karaoke", "--class", "palco-karaoke",
+                    "--profile", profile.getAbsolutePath(), "--kiosk", url));
         } else {
             String xdg = which("xdg-open");
             if (xdg == null) {

@@ -23,6 +23,7 @@
     const w = String(t || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).filter(Boolean);
     return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase();
   }
+  const mus = (n) => n + (n === 1 ? ' música' : ' músicas');
   function fmtTime(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
   function fmtDate(ts) { const d = new Date(ts); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
   function debounce(fn, ms) { let t; return function () { const a = arguments; clearTimeout(t); t = setTimeout(() => fn.apply(null, a), ms); }; }
@@ -341,7 +342,7 @@
     home: () => goHome(),
     back: () => goBack(),
     playQueue: () => playNext(true),
-    rescan: async () => { toast('Procurando músicas…'); await loadLibrary(true); toast(S.songs.length + ' músicas encontradas'); rerender(); },
+    rescan: async () => { toast('Procurando músicas…'); await loadLibrary(true); toast(mus(S.songs.length) + (S.songs.length === 1 ? ' encontrada' : ' encontradas')); rerender(); },
     pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else if (IS_DESKTOP) pickLocalFiles(); else toast('Use o celular para enviar músicas'); },
     perm: () => { if (NATIVE) NATIVE.requestStoragePermission(); },
     exit: () => { if (NATIVE) NATIVE.exit(); else if (IS_DESKTOP) window.close(); else closeModal(); }
@@ -379,7 +380,7 @@
       }
 
       html += '<div class="hero"><div class="txt"><div class="kicker">' + greet + ' 🎶</div><h2>' + esc(lines[new Date().getDate() % lines.length]) + '</h2>' +
-        '<p>' + S.songs.length + ' músicas na biblioteca' + (q ? ' · <b>' + q + ' na fila</b>' : '') + (needLyrics ? ' · ' + needLyrics + ' para transformar em karaokê' : '') + '</p>' +
+        '<p>' + mus(S.songs.length) + ' na biblioteca' + (q ? ' · <b>' + q + ' na fila</b>' : '') + (needLyrics ? ' · ' + needLyrics + ' para transformar em karaokê' : '') + '</p>' +
         '<div class="actions">' +
         (q ? '<button class="btn primary big" data-f data-autofocus data-act="playQueue">▶ Começar a fila</button>' : '<button class="btn primary big" data-f data-autofocus data-act="go" data-to="search">🎤 Escolher música</button>') +
         '<button class="btn big" data-f data-act="go" data-to="connect">📱 Conectar celular</button>' +
@@ -406,11 +407,11 @@
       if (top.length) html += row('🔥 Mais cantadas', top.map((s) => songCard(s, s.plays + 'x')).join(''), null, 'top');
       if (added.length) html += row('🆕 Adicionadas recentemente', added.map((s) => songCard(s)).join(''), null, 'added');
       if (folderNames.length > 1) {
-        html += row('📁 Pastas', folderNames.map((f) => '<button class="card folder" data-f data-act="folder" data-folder="' + esc(f) + '"><div class="art" style="' + artStyle(f) + '">📁</div><div class="meta"><div class="t ellipsis">' + esc(f) + '</div><div class="a">' + folders[f] + ' músicas</div></div></button>').join(''), folderNames.length, 'folders');
+        html += row('📁 Pastas', folderNames.map((f) => '<button class="card folder" data-f data-act="folder" data-folder="' + esc(f) + '"><div class="art" style="' + artStyle(f) + '">📁</div><div class="meta"><div class="t ellipsis">' + esc(f) + '</div><div class="a">' + mus(folders[f]) + '</div></div></button>').join(''), folderNames.length, 'folders');
       }
       if (S.songs.length) {
         html += row('🎵 Todas as músicas', S.songs.slice(0, 24).map((s) => songCard(s)).join('') +
-          '<button class="card more" data-f data-act="go" data-to="library"><div class="art">Ver todas →</div><div class="meta"><div class="t">' + S.songs.length + ' músicas</div><div class="a">Biblioteca completa</div></div></button>', S.songs.length, 'all');
+          '<button class="card more" data-f data-act="go" data-to="library"><div class="art">Ver todas →</div><div class="meta"><div class="t">' + mus(S.songs.length) + '</div><div class="a">Biblioteca completa</div></div></button>', S.songs.length, 'all');
       }
       el.innerHTML = html;
     }
@@ -552,7 +553,7 @@
     const i = S.queue.findIndex((x) => x.qid === el.dataset.q);
     if (i >= 0) { const [it] = S.queue.splice(i, 1); queueChanged(); startItem(it); }
   };
-  ACTIONS.clearQueue = () => confirmModal('Limpar a fila?', 'Todas as ' + S.queue.length + ' músicas serão removidas da fila.', 'Limpar', () => { S.queue = []; queueChanged(); rerender(); });
+  ACTIONS.clearQueue = () => confirmModal('Limpar a fila?', (S.queue.length === 1 ? 'A música será removida da fila.' : 'Todas as ' + S.queue.length + ' músicas serão removidas da fila.'), 'Limpar', () => { S.queue = []; queueChanged(); rerender(); });
 
   // ---------------------------------------------------------------- ranking
   const rankState = { tab: 'top' };
@@ -596,7 +597,7 @@
         '<div class="singers">' + S.profiles.map((p) => {
           const n = S.ranking.filter((r) => r.pid === p.id);
           const best = n.reduce((m, r) => Math.max(m, r.score), 0);
-          return '<button class="singer" data-f data-act="editProfile" data-id="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + '</span><small class="dim">' + (n.length ? n.length + ' músicas · melhor ' + best.toFixed(1) : 'novo') + '</small></button>';
+          return '<button class="singer" data-f data-act="editProfile" data-id="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + '</span><small class="dim">' + (n.length ? mus(n.length) + ' · melhor ' + best.toFixed(1) : 'novo') + '</small></button>';
         }).join('') +
         '<button class="singer add" data-f data-act="newProfile"><span class="avatar">＋</span><span>Novo cantor</span></button></div>';
     }
@@ -687,7 +688,7 @@
         (canPick ? '<div class="panel"><h3>📂 Deste aparelho</h3><p>Escolha vídeos ou músicas guardados aqui. Eles são copiados para a pasta do Palco.</p><button class="btn primary" data-f data-autofocus data-act="pick">Escolher arquivos</button></div>' : '') +
         '<div class="panel"><h3>💾 Pendrive ou cartão</h3><p>Coloque os arquivos em qualquer pasta (o nome da pasta vira categoria) e conecte. Ex.: <b>Sertanejo/Artista - Música.mp4</b></p><button class="btn" data-f data-act="rescan">🔄 Procurar músicas</button></div>' +
         '<div class="panel"><h3>✨ Virar karaokê</h3><p>Vídeos e músicas normais viram karaokê: a voz é removida na hora e a letra aparece sincronizada (busca automática pela internet). ' +
-        (pending ? '<b>' + pending + '</b> músicas ainda sem letra.' : 'Todas as músicas já têm letra ou são karaokê.') + '</p>' +
+        (pending ? '<b>' + mus(pending) + '</b> ainda sem letra.' : 'Todas as músicas já têm letra ou são karaokê.') + '</p>' +
         (pending ? '<button class="btn primary" data-f data-act="autoAll">Buscar letras agora</button>' : '') + '</div>' +
         '<div class="panel"><h3>ℹ️ Formatos</h3><p>Vídeo: MP4, MKV, WEBM, MOV. Áudio: MP3, M4A, OGG, WAV, FLAC.<br>Um arquivo <b>.lrc</b> com o mesmo nome da música vira a letra automaticamente.<br>Arquivos com “karaokê”, “playback” ou “instrumental” no nome ou na pasta são tratados como karaokê prontos.</p></div>' +
         '</div>';
@@ -1630,7 +1631,7 @@
       toast('✨ Buscando letras ' + (i + 1) + '/' + list.length + '…', 4000);
       if (await autoLyrics(list[i], { silent: true, force: true })) ok++;
     }
-    toast('✨ ' + ok + ' de ' + list.length + ' músicas viraram karaokê' + (ok < list.length ? '. As outras: use “Transformar em karaokê”.' : '!'), 6000);
+    toast('✨ ' + ok + ' de ' + mus(list.length) + (ok === 1 ? ' virou karaokê' : ' viraram karaokê') + (ok < list.length ? '. As outras: use “Transformar em karaokê”.' : '!'), 6000);
     rerender();
   }
 
@@ -1768,7 +1769,7 @@
     },
     onMicPermission(ok) { if (!ok) toast('Sem permissão de microfone'); },
     async onStoragePermission(ok) {
-      if (ok) { await loadLibrary(true); rerender(); toast(S.songs.length + ' músicas encontradas'); }
+      if (ok) { await loadLibrary(true); rerender(); toast(mus(S.songs.length) + (S.songs.length === 1 ? ' encontrada' : ' encontradas')); }
       else toast('Sem acesso aos arquivos, só as músicas enviadas pelo celular aparecem', 5000);
     },
     onAppPause() { if (current === 'player' && !video.paused) video.pause(); },
