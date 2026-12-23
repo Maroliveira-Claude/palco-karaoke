@@ -706,7 +706,7 @@ public class PalcoServer {
 
     private String infoJson() {
         List<String> ips = localIps();
-        StringBuilder sb = new StringBuilder("{\"port\":").append(port).append(",\"ips\":[");
+        StringBuilder sb = new StringBuilder("{\"version\":").append(q(BuildInfo.VERSION)).append(",\"port\":").append(port).append(",\"ips\":[");
         for (int i = 0; i < ips.size(); i++) { if (i > 0) sb.append(','); sb.append(q(ips.get(i))); }
         sb.append("]");
         String ip = ips.isEmpty() ? null : ips.get(0);

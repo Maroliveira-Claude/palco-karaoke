@@ -1,6 +1,6 @@
 # Pacote do Palco Karaokê para Arch Linux e derivados
 pkgname=palco-karaoke
-pkgver=1.2.2
+pkgver=1.2.3
 pkgrel=1
 pkgdesc="Karaokê com remoção de voz, letras sincronizadas e controle pelo celular"
 arch=('any')
@@ -11,7 +11,7 @@ optdepends=('chromium: janela própria do app (recomendado)'
 url="https://github.com/Maroliveira-Claude/palco-karaoke"
 # Usa o arquivo da mesma pasta, se existir; senão baixa do GitHub
 source=("palco-karaoke-linux-$pkgver.tar.gz::$url/raw/main/dist/palco-karaoke-linux-$pkgver.tar.gz")
-sha256sums=('2c5b8cfe68fdef967fbff601e9fbf8c33a5208ffe8b0dfdb51b72cbc54e7af71')
+sha256sums=('24b001dd5eb15471dc93fc340cdd7ec000344efa8bbf3850c71f0e8d13d977c2')
 
 package() {
   cd "$srcdir/palco-karaoke-linux-$pkgver"

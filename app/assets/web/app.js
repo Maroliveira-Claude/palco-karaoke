@@ -865,7 +865,7 @@
       html += '<div class="section-title">Biblioteca</div>' +
         '<button class="setting" data-f data-act="rescan"><div class="lbl"><b>🔄 Procurar músicas de novo</b><small>Aparelho, pendrive e cartão de memória. Pasta de envio: ' + esc(S.info.uploadDir || '—') + '</small></div></button>' +
         '<button class="setting" data-f data-act="clearHistory"><div class="lbl"><b>Limpar histórico</b><small>“Cantadas recentemente” e contagem de vezes</small></div></button>' +
-        '<div class="section-title">Sobre</div><div class="setting" style="cursor:default"><div class="lbl"><b>Palco Karaokê ' + esc(deviceInfo().version || '1.0') + '</b><small>' + esc(deviceInfo().model || navigator.userAgent.slice(0, 60)) + ' · Letras sincronizadas: LRCLIB (comunidade)</small></div></div>';
+        '<div class="section-title">Sobre</div><div class="setting" style="cursor:default"><div class="lbl"><b>Palco Karaokê ' + esc(S.info.version || deviceInfo().version || '') + '</b><small>' + esc(deviceName()) + ' · Letras sincronizadas: LRCLIB (comunidade)</small></div></div>';
       el.innerHTML = html + '</div>';
     }
   };
@@ -888,6 +888,12 @@
     saveMeta(); rebuildSongs(); rerender();
   });
 
+  function deviceName() {
+    const d = deviceInfo();
+    if (d.model) return d.model + (d.tv ? ' (TV)' : '');
+    if (IS_DESKTOP) return /Linux/.test(navigator.userAgent) ? 'Computador com Linux' : 'Computador';
+    return 'Navegador';
+  }
   function deviceInfo() { try { return NATIVE ? JSON.parse(NATIVE.deviceInfo()) : {}; } catch (e) { return {}; } }
 
   // ---------------------------------------------------------------- conectar celular
