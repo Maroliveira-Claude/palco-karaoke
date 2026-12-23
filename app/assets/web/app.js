@@ -134,26 +134,57 @@
 
   // ================================================================== músicas
   const KARA_RE = /karaok|kara[oô]que|\bkara\b|playback|instrumental|sem voz|minus ?one|backing track|\bkj\b|videok[eê]/i;
-  const JUNK_RE = /[\(\[][^\)\]]*(karaok|official|oficial|clipe|video|vídeo|lyric|letra|audio|áudio|hd|4k|1080p|720p|remaster|ao vivo|live|visualizer|versão|version)[^\)\]]*[\)\]]/gi;
+  // trechos entre parênteses/colchetes que não fazem parte do nome da música
+  const JUNK_RE = /[\(\[\{][^\)\]\}]*(karaok|kara[oô]qu|v[ií]deo ?k[eê]|official|oficial|clipe|video|vídeo|lyric|letra|audio|áudio|hd|4k|1080p|720p|remaster|ao vivo|live|visualizer|versão|version|playback|instrumental|cover|com voz|sem voz)[^\)\]\}]*[\)\]\}]/giu;
+  // palavras de canal de karaokê soltas no título, em qualquer posição
+  const KTOKEN = /(^|[^\p{L}\p{N}])(vers[aã]o\s+karaok[eêé]|karaok[eêé]s?(?:\s+(?:version|original|oficial|completo|profissional|hd))?|kara[oô]qu[eê]s?|v[ií]deo\s?k[eê]s?|com\s+letra|full\s+hd|hd|hq|4k|1080p|720p|playback|instrumental|backing\s+track|sem\s+voz|minus\s?one|official\s+karaoke)(?=$|[^\p{L}\p{N}])/giu;
+  const DASH_SPLIT = /\s+[-–—]\s+|\s[-–—]\s?|\s?[-–—]\s/;
 
   function parseName(file) {
     let n = file.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-    n = n.replace(JUNK_RE, ' ').replace(/\b(karaok[eê]|karaoke version|videoke)\b/gi, ' ').replace(/\s{2,}/g, ' ').trim();
+    n = n.replace(JUNK_RE, ' ');
+    for (let i = 0; i < 3; i++) n = n.replace(KTOKEN, '$1 ');
+    // nome do canal depois de "|" ou "•": fica com o pedaço que tem "Artista - Música"
+    if (/[|｜•]/.test(n)) {
+      const segs = n.split(/\s*[|｜•]\s*/).map((x) => x.trim()).filter((x) => x.replace(/[\s\-–—:.]/g, '').length);
+      n = segs.find((x) => DASH_SPLIT.test(x)) || segs[0] || n;
+    }
+    n = n.replace(/\s{2,}/g, ' ').replace(/^[\s\-–—|:•.,]+|[\s\-–—|:•.,]+$/g, '').trim();
     let code = '';
     const m = n.match(/^\s*(\d{3,6})\s*[-–.)]?\s+(.+)$/) || n.match(/^(.+?)\s*[-–]\s*(\d{3,6})\s*$/);
     if (m) {
       if (/^\d/.test(m[1])) { code = m[1]; n = m[2]; } else { code = m[2]; n = m[1]; }
+      n = n.replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
     }
     let artist = '', title = n;
-    const parts = n.split(/\s+[-–—|]\s+|\s[-–]\s?|\s?[-–]\s/).map((x) => x.trim()).filter(Boolean);
+    const parts = n.split(DASH_SPLIT).map((x) => x.trim()).filter(Boolean);
     if (parts.length >= 2) { artist = parts[0]; title = parts.slice(1).join(' - '); }
+    else {
+      // "Música (Artista)"
+      const pm = n.match(/^(.+?)\s*\(([^()]{2,})\)\s*$/);
+      if (pm) { title = pm[1].trim(); artist = pm[2].trim(); }
+    }
     title = title.replace(/^["'“]|["'”]$/g, '').trim() || n;
     return { code, artist, title };
+  }
+
+  // ordem "Música - Artista" (comum em canais de karaokê): um nome que se repete em vários arquivos é artista
+  function nameCounts(list) {
+    const c = {};
+    (list || []).forEach((r) => {
+      const p = parseName(r.file);
+      [p.artist, p.title].forEach((x) => { const k = norm(x); if (k) c[k] = (c[k] || 0) + 1; });
+    });
+    return c;
   }
 
   function buildSong(raw) {
     const m = S.meta[raw.id] || {};
     const p = parseName(raw.file);
+    if (p.artist && S.nameCount) {
+      const ca = S.nameCount[norm(p.artist)] || 0, ct = S.nameCount[norm(p.title)] || 0;
+      if (ct > ca && ct > 1) { const t = p.title; p.title = p.artist; p.artist = t; }
+    }
     const s = Object.assign({}, raw);
     s.title = m.title || p.title;
     s.artist = m.artist != null ? m.artist : p.artist;
@@ -185,7 +216,7 @@
   }
 
   function rebuildSongs(rawList) {
-    if (rawList) { S.raw = rawList; checkFileChanges(rawList); }
+    if (rawList) { S.raw = rawList; checkFileChanges(rawList); S.nameCount = nameCounts(rawList); }
     S.songs = (S.raw || []).filter((r) => !isHidden(r)).map(buildSong);
     S.songs.sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
     S.byId = new Map(S.songs.map((s) => [s.id, s]));
@@ -242,6 +273,7 @@
         if (fresh.length) toast('🎵 ' + (fresh.length === 1 ? 'Nova música: ' + fresh[0].title : mus(fresh.length) + ' novas'));
         if (!$('#modals .modal')) rerender();
         loadThumbs();
+        checkOrderAll();
         if (S.settings.autoLyrics) for (const so of fresh) if (so.kind === 'music') autoLyrics(so, { silent: true });
       }
     } catch (e) { /* tenta de novo depois */ }
@@ -1038,7 +1070,7 @@
       '<div class="field"><label>Código</label><input class="input" data-f id="eiC" inputmode="numeric" value="' + esc(s.code) + '"></div>' +
       '<div class="actions"><button class="btn primary" data-f data-r="ok">Salvar</button><button class="btn" data-f data-r="no">Cancelar</button></div>');
     $('[data-r="ok"]', m).onclick = () => {
-      setMeta(s.id, { title: $('#eiT', m).value.trim() || s.title, artist: $('#eiA', m).value.trim(), code: $('#eiC', m).value.trim() });
+      setMeta(s.id, { title: $('#eiT', m).value.trim() || s.title, artist: $('#eiA', m).value.trim(), code: $('#eiC', m).value.trim(), userEdit: 1 });
       closeModal(m); toast('Salvo'); rerender();
     };
     $('[data-r="no"]', m).onclick = () => closeModal(m);
@@ -1923,6 +1955,30 @@
     }
   }
 
+  // confere no banco de letras se "A - B" é "Artista - Música" ou o contrário
+  const sameName = (a, b) => { a = norm(a).replace(/[^a-z0-9]/g, ''); b = norm(b).replace(/[^a-z0-9]/g, ''); return !!a && !!b && (a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0); };
+  let orderBusy = false;
+  async function checkOrderAll() {
+    if (orderBusy) return;
+    orderBusy = true;
+    try {
+      for (const so of S.songs.slice()) {
+        const m = S.meta[so.id] || {};
+        if (!so.artist || m.orderChecked || m.userEdit) continue;
+        if (['player', 'score', 'intro'].indexOf(current) >= 0) { await sleep(3000); continue; }
+        let list;
+        try { list = await api.get('/api/lyrics?q=' + encodeURIComponent(so.artist + ' ' + so.title)); }
+        catch (e) { break; } // sem internet: tenta outra vez mais tarde
+        const swapped = (list || []).slice(0, 8).some((r) => sameName(r.trackName, so.artist) && sameName(r.artistName, so.title));
+        const right = (list || []).slice(0, 8).some((r) => sameName(r.trackName, so.title) && sameName(r.artistName, so.artist));
+        if (swapped && !right) setMeta(so.id, { title: so.artist, artist: so.title, orderChecked: 1 });
+        else setMeta(so.id, { orderChecked: 1 });
+        await sleep(700);
+      }
+    } finally { orderBusy = false; }
+    if (current === 'home' || current === 'library') rerender();
+  }
+
   async function autoLyricsAll() {
     const list = S.songs.filter((s) => s.kind === 'music' && !s.lyr);
     if (!list.length) { toast('Nada para buscar'); return; }
@@ -2092,11 +2148,12 @@
     S.queue = S.queue.filter((it) => S.byId.has(it.songId));
     show('home');
     loadThumbs();
+    setTimeout(checkOrderAll, 4000);
     pollEvents();
     setInterval(loadInfo, 30000);
     setInterval(autoRefreshLibrary, 15000);
     if (S.settings.useMic && !IS_TV) enableMic().then((ok) => { if (!ok) { S.settings.useMic = false; saveSettings(); } });
   }
-  if (params.get('debug')) window.__palco = { S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
+  if (params.get('debug')) window.__palco = { parseName, S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
   boot();
 })();

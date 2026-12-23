@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.2.3.tar.gz`](dist/palco-karaoke-linux-1.2.3.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.3.0.tar.gz`](dist/palco-karaoke-linux-1.3.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.2.3.tar.gz
-cd palco-karaoke-linux-1.2.3
+tar xzf palco-karaoke-linux-1.3.0.tar.gz
+cd palco-karaoke-linux-1.3.0
 ./instalar.sh
 ```
 
@@ -65,6 +65,7 @@ Para gerar o pacote Linux de novo: `./build-linux.sh` (saída em `dist/`).
 - **No celular/tablet:** **Adicionar → Escolher arquivos**.
 
 Nomes no formato `Artista - Música.mp4` ou `00123 - Artista - Música.mp4` (com código) são lidos automaticamente.
+Títulos de canais de karaokê também são entendidos sozinhos: `Karaokê - Música - Artista`, `Música - Artista (Karaokê Version)`, `KARAOKÊ | Música - Artista`, `Música (Artista) - Karaokê` etc. O Palco descobre a ordem certa entre artista e música pelos outros arquivos da biblioteca e, com internet, conferindo no banco de letras. Se ainda assim errar, use ✏️ Editar informações.
 
 ## Biblioteca: de onde vêm as músicas
 
