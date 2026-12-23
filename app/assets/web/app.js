@@ -95,6 +95,7 @@
     useMic: false,
     autoLyrics: true,
     vocalDefault: 0,
+    statusMode: 'avisos',     // avisos | tudo | nada  (etiquetas e mensagens durante a música)
     introSecs: 8,
     autoNext: true,
     lyricsDelay: 0
@@ -609,6 +610,7 @@
   const SETTINGS_UI = [
     { section: 'Durante a música' },
     { k: 'vocalDefault', t: 'Voz guia nas músicas convertidas', d: 'Quanto da voz original continua tocando bem baixinho para ajudar', vals: [0, 0.1, 0.2, 0.35], fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'statusMode', t: 'Avisos na tela durante a música', d: 'O que os convidados veem sobre voz e letra. “Só problemas” mostra apenas o que precisa ser resolvido (áudio mono, sem letra)', vals: ['avisos', 'nada', 'tudo'], fmt: (v) => ({ avisos: 'Só problemas', nada: 'Nenhum', tudo: 'Tudo' }[v]) },
     { k: 'showQr', t: 'QR Codes na tela', d: 'Mostra os códigos para pedir música e reagir pelo celular', bool: true },
     { k: 'lyricsDelay', t: 'Atraso padrão da letra', d: 'Use se a TV/caixa de som tiver atraso de áudio (Bluetooth)', vals: [0, 0.15, 0.3, 0.5, -0.15], fmt: (v) => (v > 0 ? '+' : '') + v.toFixed(2) + 's' },
     { section: 'Fila e cantores' },
@@ -972,13 +974,13 @@
       await engine.resume();
     } catch (e) {
       console.warn('Web Audio indisponível', e);
-      if (s.kind === 'music') toast('Este aparelho não permite remover a voz', 3500);
+      if (s.kind === 'music') statusToast('Este aparelho não permite remover a voz', 3500, true);
     }
     if (S.settings.useMic && !scorer) { await enableMic(); }
     video.src = '/media/' + encodeURIComponent(s.id);
     video.currentTime = 0;
     try { await video.play(); } catch (e) { if (e && e.name !== 'AbortError') console.warn(e); }
-    if (s.kind === 'music' && !s.lyr) toast(autoBusy.has(s.id) ? '🔎 Procurando a letra na internet…' : 'Sem letra para esta música. Use 📝 Buscar letra, no topo.', 4500);
+    if (s.kind === 'music' && !s.lyr) { if (autoBusy.has(s.id)) statusToast('🔎 Procurando a letra na internet…', 4500, false); else statusToast('Sem letra para esta música. Use 📝 Buscar letra, no topo.', 4500, true); }
 
     // histórico
     setMeta(s.id, { plays: (m.plays || 0) + 1, last: Date.now() });
@@ -1029,7 +1031,7 @@
       // checa áudio mono (remoção de voz impossível)
       if (!P.monoWarned && engine.vocal < 1 && engine.channel === 'stereo' && t > 1 && t < 25) {
         const mono = engine.sampleMono();
-        if (mono === true) { P.monoWarned = true; P.mono = true; updateStatus(); toast('⚠️ Este arquivo é mono: não dá para remover a voz dele. Procure outra versão da música (ex.: áudio oficial em estéreo).', 7000); }
+        if (mono === true) { P.monoWarned = true; P.mono = true; updateStatus(); statusToast('⚠️ Este arquivo é mono: não dá para remover a voz dele. Procure outra versão da música (ex.: áudio oficial em estéreo).', 7000, true); }
         else if (mono === false) P.monoWarned = true;
       }
     }
@@ -1072,6 +1074,13 @@
   video.addEventListener('play', () => { renderControls(); publishState(); engine.resume(); });
 
   // ---------------- controles
+  // mensagem sobre voz/letra: durante a música, respeita o ajuste "Avisos na tela"
+  function statusToast(msg, ms, isProblem) {
+    const mode = S.settings.statusMode;
+    if (current === 'player' && (mode === 'nada' || (mode === 'avisos' && !isProblem))) return;
+    toast(msg, ms);
+  }
+
   // situação do áudio e da letra, no topo do player
   function updateStatus() {
     const s = S.now && S.byId.get(S.now.songId);
@@ -1087,7 +1096,9 @@
     else if (engine.vocal >= 1) chips.push(['warn', '🎙 Voz original ligada']);
     else chips.push(['ok', '🎙 Voz original ' + Math.round(engine.vocal * 100) + '%']);
     if (wantLyrics) chips.push(lyricsData ? ['ok', '📝 Letra sincronizada'] : autoBusy.has(s.id) ? ['', '📝 Procurando letra…'] : ['warn', '📝 Sem letra']);
-    box.innerHTML = chips.map((c) => '<span class="' + c[0] + '">' + esc(c[1]) + '</span>').join('');
+    const mode = S.settings.statusMode;
+    const shown = mode === 'nada' ? [] : mode === 'avisos' ? chips.filter((c) => c[0] === 'warn') : chips;
+    box.innerHTML = shown.map((c) => '<span class="' + c[0] + '">' + esc(c[1]) + '</span>').join('');
     const fl = $('#pFindLyr');
     if (fl) fl.classList.toggle('hidden', !wantLyrics || !!lyricsData);
   }
@@ -1655,8 +1666,8 @@
       }
       if (best) {
         await saveLyrics(fresh, best.syncedLyrics);
-        if (approx) toast('✨ Letra encontrada para ' + fresh.title + '. A gravação é um pouco diferente: se a letra adiantar ou atrasar, ajuste em 📝 Letra − / + no player.', 7000);
-        else if (!opts.silent) toast('✨ Letra encontrada: ' + fresh.title);
+        if (approx) statusToast('✨ Letra encontrada para ' + fresh.title + '. A gravação é um pouco diferente: se a letra adiantar ou atrasar, ajuste em 📝 Letra − / + no player.', 7000, false);
+        else if (!opts.silent) statusToast('✨ Letra encontrada: ' + fresh.title, 2600, false);
         if (S.now && S.now.songId === s.id && !lyricsData) {
           const d = Lyrics.parseLRC(best.syncedLyrics);
           lyricsData = d; lyricsView.set(d); P.el.classList.add('lyrics-on'); renderControls(); updateStatus();
