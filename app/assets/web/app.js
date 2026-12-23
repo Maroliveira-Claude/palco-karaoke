@@ -202,7 +202,7 @@
   }
 
   // ajustes de reprodução valem para um arquivo; se o arquivo com o mesmo nome mudou, começam do zero
-  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried', 'trimStart', 'trimEnd'];
+  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried', 'trimStart', 'trimEnd', 'lyrManual', 'alignDone'];
   function checkFileChanges(list) {
     let changed = false;
     (list || []).forEach((r) => {
@@ -1272,6 +1272,7 @@
     if (P.trimStart && video.currentTime < P.trimStart) video.currentTime = P.trimStart;
     if (s.kind === 'music' && !s.lyr) { if (autoBusy.has(s.id)) statusToast('🔎 Procurando a letra na internet…', 4500, false); else statusToast('Sem letra para esta música. Use 📝 Buscar letra, no topo.', 4500, true); }
 
+    if (wantLyrics && s.lyr && !m.alignDone && !m.lyrManual) autoAlign(s);
     // histórico
     setMeta(s.id, { plays: (m.plays || 0) + 1, last: Date.now() });
     S.history.push({ songId: s.id, pid: p.id, date: Date.now() });
@@ -1410,7 +1411,7 @@
       '<button class="btn" data-f data-pc="next"><span class="ic">⏭</span><span class="tx">Próxima' + (S.queue.length ? ' (' + S.queue.length + ')' : '') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="vocal-">−</button><span class="lbl">🎙 Voz <b>' + Math.round(engine.vocal * 100) + '%</b></span><button class="btn" data-f data-pc="vocal+">+</button></span>' +
       (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
-      (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button><button class="btn" data-f data-pc="syncLyr" title="Aperte OK quando o cantor deveria começar a primeira frase">🎯 Acertar</button></span>' : '') +
+      (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button><button class="btn" data-f data-pc="syncLyr" title="Aperte OK quando o cantor deveria começar a primeira frase">🎯 Acertar</button><button class="btn" data-f data-pc="lyrAuto" title="Calcular o tempo da letra sozinho">🤖 Auto</button></span>' : '') +
       '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
       '<button class="btn" data-f data-pc="bg"><span class="ic">🖼</span><span class="tx">' + (bgOn(s) ? 'Vídeo original' : 'Fundo do Palco') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="trimStart" title="A música passa a começar neste ponto">✂️ Começar daqui</button><button class="btn" data-f data-pc="trimEnd" title="A música passa a terminar neste ponto">Terminar aqui</button>' +
@@ -1457,7 +1458,7 @@
       }
       case 'lyr-': case 'lyr+': {
         const v = Math.round(((m.lyrDelay || 0) + (cmd === 'lyr+' ? 0.2 : -0.2)) * 10) / 10;
-        setMeta(s.id, { lyrDelay: v });
+        setMeta(s.id, { lyrDelay: v, lyrManual: 1 });
         toast('📝 Letra ' + (v > 0 ? 'mais tarde ' : v < 0 ? 'mais cedo ' : 'no tempo ') + Math.abs(v).toFixed(1) + 's');
         break;
       }
@@ -1502,12 +1503,16 @@
         const t = Math.max(0, video.currentTime - 0.15); // tempo de reação
         // lyricsTime() = tempo do vídeo − atraso − atraso geral + offset do LRC; queremos que dê first.t agora
         const v = Math.round((t - first.t + (lyricsData.offset || 0) - (S.settings.lyricsDelay || 0)) * 10) / 10;
-        setMeta(s.id, { lyrDelay: v });
+        setMeta(s.id, { lyrDelay: v, lyrManual: 1 });
         endLyricSync();
         toast('🎯 Letra acertada (' + (v > 0 ? 'mais tarde ' : v < 0 ? 'mais cedo ' : '') + Math.abs(v).toFixed(1) + 's). Fica salvo para esta música.', 4500);
         break;
       }
       case 'syncCancel': endLyricSync(); toast('Acerto da letra cancelado'); break;
+      case 'lyrAuto':
+        toast('🤖 Calculando o tempo da letra…', 4000);
+        autoAlign(s, { force: true }).then((ok) => { if (!ok) toast('Não deu para calcular sozinho nesta música. Use 🎯 Acertar.', 5000); else { renderControls(); toast('🎯 Letra acertada automaticamente (' + ((S.meta[s.id] || {}).lyrDelay || 0).toFixed(1) + 's)'); } });
+        break;
       case 'trimStart': {
         const v = Math.round(video.currentTime * 10) / 10;
         if (P.trimEnd && v > P.trimEnd - 5) { toast('O começo precisa ser antes do fim'); break; }
@@ -1881,7 +1886,7 @@
       '<div class="actions"><button class="btn primary" data-f data-autofocus data-r="use">' + (synced ? '✅ Usar esta letra' : '⏱ Usar e sincronizar') + '</button><button class="btn" data-f data-r="no">Voltar</button></div>');
     $('[data-r="use"]', m).onclick = async () => {
       closeModal(m);
-      if (synced) { await saveLyrics(W.song, text); W.results = null; W.current = text; rerender(); toast('✅ Letra sincronizada salva!'); }
+      if (synced) { await saveLyrics(W.song, text, r.duration); W.results = null; W.current = text; rerender(); toast('✅ Letra sincronizada salva!'); }
       else startSync(W.song, Lyrics.plainLines(text));
     };
     $('[data-r="no"]', m).onclick = () => closeModal(m);
@@ -1916,9 +1921,11 @@
   });
   ACTIONS.wzTest = () => { const s = W.song; enqueue(s, profileById(S.lastSinger) || GUEST, { now: true }); };
 
-  async function saveLyrics(s, text) {
+  async function saveLyrics(s, text, srcDur) {
     await store.saveText('lrc_' + s.id, text);
-    setMeta(s.id, { lyr: Lyrics.isSynced(text) ? 'synced' : 'plain', lyrTried: Date.now() });
+    // letra nova: o acerto automático roda de novo (a menos que a pessoa tenha acertado à mão)
+    setMeta(s.id, { lyr: Lyrics.isSynced(text) ? 'synced' : 'plain', lyrTried: Date.now(), lyrDur: srcDur || null, alignDone: null });
+    if (Lyrics.isSynced(text)) setTimeout(() => autoAlign(S.byId.get(s.id)), 500);
   }
 
   // ---------------- sincronização manual
@@ -2034,7 +2041,7 @@
         approx = !!best;
       }
       if (best) {
-        await saveLyrics(fresh, best.syncedLyrics);
+        await saveLyrics(fresh, best.syncedLyrics, best.duration);
         if (approx) statusToast('✨ Letra encontrada para ' + fresh.title + '. A gravação é um pouco diferente: se a letra adiantar ou atrasar, ajuste em 📝 Letra − / + no player.', 7000, false);
         else if (!opts.silent) statusToast('✨ Letra encontrada: ' + fresh.title, 2600, false);
         if (S.now && S.now.songId === s.id && !lyricsData) {
@@ -2051,6 +2058,133 @@
       autoBusy.delete(s.id);
       updateStatus();
     }
+  }
+
+  // ================================================================== acerto automático da letra
+  // A letra da internet segue a gravação original (duração D). O karaokê do canal costuma ter vinheta
+  // no começo e tela final no fim. Medimos onde a música termina de verdade (E) e estimamos o
+  // começo S = E − D; depois refinamos pelo início de som mais próximo (depois de um trecho quieto).
+  async function audioEnvelope(so) {
+    const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!AC) throw new Error('sem OfflineAudioContext');
+    const r = await fetch('/media/' + encodeURIComponent(so.id));
+    const ab = await r.arrayBuffer();
+    const ctx = new AC(1, 8000, 8000);
+    const buf = await new Promise((res, rej) => { const pr = ctx.decodeAudioData(ab, res, rej); if (pr && pr.catch) pr.catch(rej); });
+    const hop = 400, n = Math.floor(buf.length / hop), db = new Float32Array(n);
+    const chans = [];
+    for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      for (const ch of chans) for (let k = i * hop, e = k + hop; k < e; k++) sum += ch[k] * ch[k];
+      db[i] = 10 * Math.log10(sum / (hop * chans.length) + 1e-12);
+    }
+    return { db, step: hop / buf.sampleRate, dur: buf.duration };
+  }
+
+  function estimateStart(env, D, trimEnd) {
+    const { db, step } = env;
+    const sorted = Array.from(db).filter((x) => x > -90).sort((a, b) => a - b);
+    if (sorted.length < 100) return null;
+    const ref = sorted[Math.floor(sorted.length * 0.8)]; // nível "música tocando"
+    const loud = ref - 24, quiet = ref - 34;
+    const last = trimEnd ? Math.min(db.length - 1, Math.floor(trimEnd / step)) : db.length - 1;
+    // trechos com som separados por pausas (≥ 0,4 s quieto)
+    const segs = [];
+    let cur = null, q = 0;
+    for (let i = 0; i <= last; i++) {
+      if (db[i] > quiet) {
+        if (!cur) cur = { a: i, b: i, loud: 0 };
+        cur.b = i; if (db[i] > loud) cur.loud++;
+        q = 0;
+      } else if (cur) {
+        q++;
+        if (q * step >= 0.4) { segs.push(cur); cur = null; q = 0; }
+      }
+    }
+    if (cur) segs.push(cur);
+    const real = segs.filter((g) => g.loud * step >= 0.6);
+    if (!real.length) return null;
+    const onsets = real.map((g) => g.a * step);
+    // para cada fim possível (fim de um trecho), o começo seria fim − D; fica o que cai num início de som
+    let best = null;
+    for (const g of real) {
+      const E = (g.b + 1) * step, S0 = E - D;
+      if (S0 < -20 || S0 > 60) continue;
+      for (const o of onsets) {
+        const d = Math.abs(o - S0);
+        if (d <= 3 && (best == null || d < best.d)) best = { S: o, d };
+      }
+    }
+    let S;
+    if (best) S = best.S;
+    else {
+      // sem encaixe exato: usa o último fim e o início mais próximo (até 6 s)
+      const E = (real[real.length - 1].b + 1) * step;
+      S = E - D;
+      let near = null;
+      for (const o of onsets) if (Math.abs(o - S) <= 6 && (near == null || Math.abs(o - S) < Math.abs(near - S))) near = o;
+      if (near != null) S = near;
+    }
+    if (!isFinite(S) || S < -20 || S > 60) return null;
+    return Math.round(S * 10) / 10;
+  }
+
+  async function lyricsSourceDuration(so, txt) {
+    const m = S.meta[so.id] || {};
+    if (m.lyrDur) return m.lyrDur;
+    // letra salva por uma versão antiga: procura no banco de letras a mesma letra para saber a duração
+    try {
+      const list = await lyricsSearch(so, so.title, so.artist);
+      const same = list.find((r) => r.syncedLyrics && r.syncedLyrics.trim() === txt.trim()) ||
+        list.find((r) => r.syncedLyrics && sameName(r.trackName, so.title));
+      if (same && same.duration) { setMeta(so.id, { lyrDur: same.duration }); return same.duration; }
+    } catch (e) { /* sem internet */ }
+    return null;
+  }
+
+  const alignBusy = new Set();
+  async function autoAlign(so, opts) {
+    opts = opts || {};
+    if (!so || alignBusy.has(so.id)) return false;
+    const m = S.meta[so.id] || {};
+    if ((m.lyrManual && !opts.force) || (m.alignDone && !opts.force)) return false;
+    if (IS_TV && so.size > 120 * 1024 * 1024) return false; // arquivo grande demais para analisar no Fire Stick
+    const txt = await loadLyricsFor(so);
+    if (!txt || !Lyrics.isSynced(txt)) return false;
+    alignBusy.add(so.id);
+    try {
+      const D = await lyricsSourceDuration(so, txt);
+      if (!D) return false;
+      const env = await audioEnvelope(so);
+      if (Math.abs(env.dur - D) < 1.5 && !(m.trimEnd)) { setMeta(so.id, { alignDone: 1, lyrDelay: 0 }); return true; }
+      const start = estimateStart(env, D, m.trimEnd);
+      if (start == null) { setMeta(so.id, { alignDone: 1 }); return false; }
+      const lrcOff = Lyrics.parseLRC(txt).offset || 0;
+      const v = Math.round((start + lrcOff - (S.settings.lyricsDelay || 0)) * 10) / 10;
+      setMeta(so.id, { lyrDelay: v, alignDone: 1, lyrManual: null });
+      if (S.now && S.now.songId === so.id) { renderControls(); statusToast('🎯 Letra acertada automaticamente (' + (v >= 0 ? '+' : '') + v.toFixed(1) + 's)', 3500, false); }
+      return true;
+    } catch (e) {
+      console.warn('acerto automático', e);
+      return false;
+    } finally { alignBusy.delete(so.id); }
+  }
+
+  // de tempos em tempos, acerta as músicas que já têm letra e ainda não foram analisadas
+  let alignWorking = false;
+  async function alignWorker() {
+    if (alignWorking) return;
+    alignWorking = true;
+    try {
+      for (const so of S.songs.slice()) {
+        if (['player', 'score', 'intro'].indexOf(current) >= 0) break;
+        const m = S.meta[so.id] || {};
+        if (!so.lyr || m.alignDone || m.lyrManual) continue;
+        await autoAlign(so);
+        await sleep(500);
+      }
+    } finally { alignWorking = false; }
   }
 
   // confere no banco de letras se "A - B" é "Artista - Música" ou o contrário
@@ -2252,11 +2386,13 @@
     show('home');
     loadThumbs();
     setTimeout(checkOrderAll, 4000);
+    setTimeout(alignWorker, 9000);
+    setInterval(alignWorker, 60000);
     pollEvents();
     setInterval(loadInfo, 30000);
     setInterval(autoRefreshLibrary, 15000);
     if (S.settings.useMic && !IS_TV) enableMic().then((ok) => { if (!ok) { S.settings.useMic = false; saveSettings(); } });
   }
-  if (params.get('debug')) window.__palco = { parseName, S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
+  if (params.get('debug')) window.__palco = { autoAlign, estimateStart, audioEnvelope, parseName, S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
   boot();
 })();

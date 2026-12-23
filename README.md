@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.4.2.tar.gz`](dist/palco-karaoke-linux-1.4.2.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.5.0.tar.gz`](dist/palco-karaoke-linux-1.5.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.4.2.tar.gz
-cd palco-karaoke-linux-1.4.2
+tar xzf palco-karaoke-linux-1.5.0.tar.gz
+cd palco-karaoke-linux-1.5.0
 ./instalar.sh
 ```
 
@@ -98,7 +98,9 @@ Em **Ajustes → Fundo durante a música → Fundo do Palco** (ou no botão **�
 
 **Minhas fotos**: coloque fotos (JPG/PNG) ou vídeos curtos (MP4) na pasta `Fundos` dentro da pasta do Palco, ou envie pelo celular (aba **Enviar → Enviar fundos**).
 
-**Letra fora do tempo** (comum em karaokês com vinheta ou introdução diferente): no player, toque em **🎯 Acertar** e aperte **OK** (ou clique, ou **✋ Agora!** no celular) quando o cantor deveria começar a primeira frase. O ajuste fica salvo para a música. **📝 Letra −/+** faz o ajuste fino.
+**Tempo da letra automático**: quando a letra é encontrada, o Palco analisa o som do arquivo uma vez (sem tocar), descobre onde a música realmente começa (pulando vinhetas e cenas iniciais) e acerta a letra sozinho. O botão **🤖 Auto** refaz o cálculo.
+
+**Se ainda ficar fora do tempo**: no player, toque em **🎯 Acertar** e aperte **OK** (ou clique, ou **✋ Agora!** no celular) quando o cantor deveria começar a primeira frase. O ajuste fica salvo para a música. **📝 Letra −/+** faz o ajuste fino.
 
 **Cortes**: no player, **✂️ Começar daqui** e **Terminar aqui** pulam as vinhetas de "inscreva-se" do começo e do fim. O **✕** tira os cortes.
 
