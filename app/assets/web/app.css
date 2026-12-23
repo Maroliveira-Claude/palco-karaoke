@@ -406,9 +406,9 @@ textarea.input { min-height: 10rem; resize: vertical; line-height: 1.4; }
 .next-banner {
   position: absolute; right: 2vw; top: 14vh; display: flex; align-items: center; gap: .8rem;
   background: rgba(10, 6, 26, .85); border: 1px solid rgba(255, 255, 255, .15); border-radius: 1rem; padding: .7rem 1rem;
-  transform: translateX(120%); transition: transform .5s ease;
+  transform: translateX(120%); transition: transform .5s ease, visibility .5s; visibility: hidden;
 }
-.next-banner.show { transform: none; }
+.next-banner.show { transform: none; visibility: visible; }
 .next-banner small { color: var(--gold); font-weight: 800; letter-spacing: .1em; font-size: .7rem; }
 
 /* emojis voando */
@@ -560,3 +560,64 @@ body.in-player #toast.show { transform: translate(-50%, 0); }
 }
 
 @media (max-aspect-ratio: 1/1) { .hero.feature { padding: 9rem 1.2rem 1.4rem; } }
+
+/* ------------------------------------------------------------ Fundo do Palco (1.4) */
+#palcoBg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; z-index: 0; }
+#player.palco-bg #video { opacity: 0; }
+#player.palco-bg .video-dim { opacity: 1; background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,0) 40%, rgba(0,0,0,.55)); }
+#player.palco-bg .viz-bg, #player.palco-bg #viz, #player.palco-bg .audio-title { display: none !important; }
+.p-logo { position: absolute; top: 3vh; right: 3vw; display: flex; align-items: center; gap: .5rem; font-weight: 900; font-size: 1.15rem; letter-spacing: -.02em; opacity: .85; transition: opacity .4s; text-shadow: 0 .2rem 1rem rgba(0,0,0,.6); pointer-events: none; }
+.p-logo img { width: 2rem; height: 2rem; border-radius: .6rem; }
+.p-logo b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#player:not(.idle) .p-logo { opacity: 0; }
+
+.pb-natal, .pb-neon, .pb-disco, .pb-luau, .pb-slides { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+/* Natal */
+.pb-natal { background: radial-gradient(90% 70% at 50% 0%, #14532d 0%, #052e16 45%, #1f0710 100%); }
+.pb-lights { position: absolute; top: 2vh; left: 0; right: 0; display: flex; justify-content: space-around; padding: 0 3vw; }
+.pb-lights i { width: 1.1rem; height: 1.5rem; border-radius: 50% 50% 45% 45%; box-shadow: 0 0 1.2rem currentColor; animation: bulb 1.8s ease-in-out infinite; }
+@keyframes bulb { 50% { opacity: .35; transform: scale(.85); } }
+.pb-snow { position: absolute; top: -3rem; color: #fff; animation: snow linear infinite; will-change: transform; }
+@keyframes snow { to { transform: translateY(110vh) translateX(3rem) rotate(240deg); } }
+.pb-tree { position: absolute; left: 4vw; bottom: 6vh; font-size: 11rem; opacity: .9; filter: drop-shadow(0 0 2rem rgba(250,204,21,.35)); }
+.pb-gift { position: absolute; right: 6vw; bottom: 8vh; font-size: 6rem; opacity: .85; animation: bob 3s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-1rem) rotate(-4deg); } }
+/* Neon */
+.pb-neon { background: #0a0618; }
+.pb-blob { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; opacity: .55; animation: drift 18s ease-in-out infinite alternate; will-change: transform; }
+.pb-blob.a { background: radial-gradient(circle, #a855f7 0%, transparent 62%); left: -20vmax; top: -25vmax; }
+.pb-blob.b { background: radial-gradient(circle, #ec4899 0%, transparent 62%); right: -25vmax; top: -10vmax; animation-duration: 22s; }
+.pb-blob.c { background: radial-gradient(circle, #06b6d4 0%, transparent 62%); left: 10vmax; bottom: -40vmax; animation-duration: 26s; }
+@keyframes drift { to { transform: translate(12vmax, 8vmax) scale(1.15); } }
+.pb-grid { position: absolute; left: -50%; right: -50%; bottom: -10%; height: 55%; transform: perspective(40vh) rotateX(60deg); transform-origin: bottom;
+  background-image: linear-gradient(rgba(236,72,153,.45) 2px, transparent 2px), linear-gradient(90deg, rgba(168,85,247,.45) 2px, transparent 2px); background-size: 6vh 6vh;
+  animation: gridmove 4s linear infinite; }
+@keyframes gridmove { to { background-position: 0 6vh; } }
+/* Discoteca */
+.pb-disco { background: radial-gradient(70% 70% at 50% 20%, #312e81 0%, #0c0a1e 70%); }
+.pb-rays { position: absolute; left: 50%; top: 12vh; width: 220vmax; height: 220vmax; margin: -110vmax 0 0 -110vmax; opacity: .35;
+  background: repeating-conic-gradient(from 0deg, rgba(255,255,255,.55) 0deg 4deg, transparent 4deg 22deg); animation: spin 30s linear infinite; will-change: transform; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pb-ball { position: absolute; left: 50%; top: 4vh; transform: translateX(-50%); font-size: 7rem; animation: bob 4s ease-in-out infinite; }
+.pb-spark { position: absolute; width: .5rem; height: .5rem; border-radius: 50%; background: #fff; box-shadow: 0 0 1rem #fff; animation: twinkle 3s ease-in-out infinite; }
+@keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: 1; transform: scale(1); } }
+/* Luau */
+.pb-luau { background: linear-gradient(180deg, #312e81 0%, #be185d 45%, #f97316 70%, #fbbf24 100%); }
+.pb-sun { position: absolute; left: 50%; top: 48vh; width: 34vmin; height: 34vmin; margin-left: -17vmin; border-radius: 50%; background: radial-gradient(circle, #fde68a, #f59e0b 70%); box-shadow: 0 0 6rem #fbbf24; }
+.pb-wave { position: absolute; left: -10%; right: -10%; height: 30vh; border-radius: 45% 55% 0 0 / 30% 30% 0 0; animation: wave 6s ease-in-out infinite alternate; }
+.pb-wave.w1 { bottom: -6vh; background: #0e7490; opacity: .9; }
+.pb-wave.w2 { bottom: -12vh; background: #155e75; animation-duration: 8s; }
+.pb-wave.w3 { bottom: -18vh; background: #164e63; animation-duration: 10s; }
+@keyframes wave { to { transform: translateX(4%) translateY(1vh); } }
+.pb-palm { position: absolute; bottom: 10vh; font-size: 12rem; filter: brightness(.25); animation: sway 5s ease-in-out infinite alternate; transform-origin: bottom center; }
+.pb-palm.l { left: 2vw; } .pb-palm.r { right: 2vw; transform: scaleX(-1); }
+@keyframes sway { to { transform: rotate(4deg); } }
+.pb-palm.r { animation-name: swayr; } @keyframes swayr { from { transform: scaleX(-1); } to { transform: scaleX(-1) rotate(4deg); } }
+/* Minhas fotos */
+.pb-slides { background: #000; }
+.pb-slide { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover; background-size: cover; background-position: center; opacity: 0; transform: scale(1.02); transition: opacity 1.5s ease, transform 13s linear; }
+.pb-slide.on { opacity: 1; transform: scale(1.12); }
+
+/* configurações de fundo e envio de fundos */
+.theme-row { display: flex; gap: .6rem; flex-wrap: wrap; }
+@media (max-aspect-ratio: 1/1) { .pb-tree { font-size: 6rem; } .pb-palm { font-size: 6rem; } .pb-ball { font-size: 4rem; } }

@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.3.0.tar.gz`](dist/palco-karaoke-linux-1.3.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.4.0.tar.gz`](dist/palco-karaoke-linux-1.4.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.3.0.tar.gz
-cd palco-karaoke-linux-1.3.0
+tar xzf palco-karaoke-linux-1.4.0.tar.gz
+cd palco-karaoke-linux-1.4.0
 ./instalar.sh
 ```
 
@@ -89,6 +89,16 @@ Como o KaraFun e outros apps do mercado, o Palco mostra só as músicas das past
 - Gravações **ao vivo** removem pior.
 - Arquivos **mono** não permitem remover a voz (o app avisa).
 - Reverb e backing vocals espalhados podem sobrar baixinho.
+
+## Fundo do Palco (sem logos e propagandas dos canais)
+
+Em **Ajustes → Fundo durante a música → Fundo do Palco** (ou no botão **🖼** do player, por música), o Palco usa só o som do vídeo e desenha:
+- um fundo animado: **🎄 Natal** (automático em dezembro), **💜 Neon**, **🪩 Discoteca**, **🌅 Luau** ou **🖼 Minhas fotos**;
+- a letra sincronizada do Palco (buscada na internet) e só o nome **Palco Karaokê** no canto.
+
+**Minhas fotos**: coloque fotos (JPG/PNG) ou vídeos curtos (MP4) na pasta `Fundos` dentro da pasta do Palco, ou envie pelo celular (aba **Enviar → Enviar fundos**).
+
+**Cortes**: no player, **✂️ Começar daqui** e **Terminar aqui** pulam as vinhetas de "inscreva-se" do começo e do fim. O **✕** tira os cortes.
 
 ## Controle remoto (Fire TV)
 

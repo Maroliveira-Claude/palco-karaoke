@@ -231,6 +231,15 @@ public class PalcoServer {
             return;
         }
         if (p.equals("/api/fs")) { sendJson(out, browse(r.params.get("path"))); return; }
+        if (p.equals("/api/backgrounds")) { sendJson(out, backgroundsJson()); return; }
+        if (p.startsWith("/bg/")) {
+            String name = p.substring(4);
+            File dir = backgroundsDir();
+            File f = new File(dir, name);
+            if (name.contains("/") || name.contains("..") || !f.isFile()) { sendText(out, 404, "text/plain", ""); return; }
+            sendFile(r, out, f);
+            return;
+        }
         if (p.startsWith("/api/sidecar/")) {
             File f = fileForId(p.substring(13));
             File lrc = f == null ? null : sidecar(f);
@@ -307,10 +316,11 @@ public class PalcoServer {
     // ------------------------------------------------------------------ upload
 
     private void handleUpload(Req r, OutputStream out) throws IOException {
-        String name = sanitizeName(r.params.get("name"));
+        boolean fundo = "fundo".equals(r.params.get("kind"));
+        String name = fundo ? sanitizeBackgroundName(r.params.get("name")) : sanitizeName(r.params.get("name"));
         if (name == null) { sendText(out, 400, "application/json", "{\"error\":\"Tipo de arquivo não suportado\"}"); return; }
         if (r.contentLength <= 0 || r.contentLength > MAX_UPLOAD) { sendText(out, 400, "application/json", "{\"error\":\"Tamanho inválido\"}"); return; }
-        File dir = host.uploadDir();
+        File dir = fundo ? backgroundsDir() : host.uploadDir();
         dir.mkdirs();
         File dest = uniqueFile(dir, name);
         File part = new File(dir, dest.getName() + ".part");
@@ -335,7 +345,7 @@ public class PalcoServer {
         part.renameTo(dest);
         synchronized (libLock) { libraryJson = null; }
         // Arquivo .lrc enviado junto: não é música, mas é aceito (letra)
-        pushEvent("server", "{\"type\":\"uploaded\",\"file\":" + q(dest.getName()) + ",\"path\":" + q(dest.getAbsolutePath()) + "}");
+        pushEvent("server", "{\"type\":\"" + (fundo ? "bg_uploaded" : "uploaded") + "\",\"file\":" + q(dest.getName()) + ",\"path\":" + q(dest.getAbsolutePath()) + "}");
         sendJson(out, "{\"ok\":true,\"file\":" + q(dest.getName()) + "}");
         host.log("Recebido: " + dest);
     }
@@ -373,6 +383,47 @@ public class PalcoServer {
         String e = ext(s);
         if (!isMedia(e) && !e.equals("lrc")) return null;
         return s;
+    }
+
+    static final String[] IMAGE_EXT = {"jpg", "jpeg", "png", "webp", "gif"};
+    static boolean isImage(String e) { return Arrays.asList(IMAGE_EXT).contains(e); }
+
+    static String sanitizeBackgroundName(String n) {
+        if (n == null) return null;
+        String e = ext(n);
+        if (!isImage(e) && !e.equals("mp4") && !e.equals("webm")) return null;
+        // reaproveita a limpeza de nome das músicas trocando a extensão temporariamente
+        String base = n.substring(0, n.length() - e.length()) + "mp4";
+        String clean = sanitizeName(base);
+        return clean == null ? null : clean.substring(0, clean.length() - 3) + e;
+    }
+
+    private File backgroundsDir() {
+        File up = host.uploadDir();
+        return new File(up == null ? host.dataDir() : up, "Fundos");
+    }
+
+    private String backgroundsJson() {
+        File dir = backgroundsDir();
+        StringBuilder sb = new StringBuilder("{\"dir\":").append(q(dir.getAbsolutePath())).append(",\"items\":[");
+        File[] list = dir.listFiles();
+        boolean first = true;
+        if (list != null) {
+            Arrays.sort(list);
+            for (File f : list) {
+                if (!f.isFile() || f.getName().startsWith(".")) continue;
+                String e = ext(f.getName());
+                String type = isImage(e) ? "image" : (e.equals("mp4") || e.equals("webm")) ? "video" : null;
+                if (type == null) continue;
+                if (!first) sb.append(',');
+                first = false;
+                try {
+                    sb.append("{\"name\":").append(q(f.getName())).append(",\"type\":").append(q(type))
+                      .append(",\"url\":").append(q("/bg/" + URLEncoder.encode(f.getName(), "UTF-8").replace("+", "%20"))).append('}');
+                } catch (UnsupportedEncodingException ignored) {}
+            }
+        }
+        return sb.append("]}").toString();
     }
 
     static File uniqueFile(File dir, String name) {
@@ -463,6 +514,7 @@ public class PalcoServer {
             if (n.startsWith(".")) continue;
             if (f.isDirectory()) {
                 if (depth == 0 && (n.equals("Android") || n.equals("LOST.DIR"))) continue;
+                if (n.equalsIgnoreCase("Fundos")) continue; // fundos do player, não são músicas
                 String canon;
                 try { canon = f.getCanonicalPath(); } catch (IOException e) { continue; }
                 if (!seen.add(canon)) continue;
@@ -602,6 +654,8 @@ public class PalcoServer {
         if (e.equals("json")) return "application/json; charset=utf-8";
         if (e.equals("svg")) return "image/svg+xml";
         if (e.equals("png")) return "image/png";
+        if (e.equals("webp")) return "image/webp";
+        if (e.equals("gif")) return "image/gif";
         if (e.equals("jpg") || e.equals("jpeg")) return "image/jpeg";
         if (e.equals("woff2")) return "font/woff2";
         return "application/octet-stream";
@@ -610,6 +664,10 @@ public class PalcoServer {
     private void sendMedia(Req r, OutputStream out, String id) throws IOException {
         File f = fileForId(id);
         if (f == null || !f.exists()) { sendText(out, 404, "text/plain", "mídia não encontrada"); return; }
+        sendFile(r, out, f);
+    }
+
+    private void sendFile(Req r, OutputStream out, File f) throws IOException {
         long len = f.length();
         long start = 0, end = len - 1;
         boolean partial = false;

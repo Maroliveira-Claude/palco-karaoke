@@ -95,6 +95,8 @@
     useMic: false,
     autoLyrics: true,
     vocalDefault: 0,
+    bgMode: 'video',          // video | palco
+    bgTheme: 'auto',          // auto | natal | neon | disco | luau | fotos
     statusMode: 'avisos',     // avisos | tudo | nada  (etiquetas e mensagens durante a música)
     introSecs: 8,
     autoNext: true,
@@ -200,7 +202,7 @@
   }
 
   // ajustes de reprodução valem para um arquivo; se o arquivo com o mesmo nome mudou, começam do zero
-  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried'];
+  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried', 'trimStart', 'trimEnd'];
   function checkFileChanges(list) {
     let changed = false;
     (list || []).forEach((r) => {
@@ -870,6 +872,8 @@
   const SETTINGS_UI = [
     { section: 'Durante a música' },
     { k: 'vocalDefault', t: 'Voz guia nas músicas convertidas', d: 'Quanto da voz original continua tocando bem baixinho para ajudar', vals: [0, 0.1, 0.2, 0.35], fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'bgMode', t: 'Fundo durante a música', d: '“Fundo do Palco” usa só o som do vídeo e desenha o fundo, a letra e o nome do app, sem logos e propagandas dos canais. Dá para trocar por música no botão 🖼 do player', vals: ['video', 'palco'], fmt: (v) => ({ video: 'Vídeo original', palco: 'Fundo do Palco' }[v]) },
+    { k: 'bgTheme', t: 'Tema do Fundo do Palco', d: () => 'Automático: Natal em dezembro e variado no resto do ano. “Minhas fotos”: fotos e vídeos da pasta ' + ((S.info.uploadDir || 'Palco') + '/Fundos') + ' (ou envie pelo celular, aba Enviar)', vals: ['auto', 'natal', 'neon', 'disco', 'luau', 'fotos'], fmt: (v) => v === 'auto' ? 'Automático' : PalcoBg.THEMES[v].ic + ' ' + PalcoBg.THEMES[v].name },
     { k: 'statusMode', t: 'Avisos na tela durante a música', d: 'O que os convidados veem sobre voz e letra. “Só problemas” mostra apenas o que precisa ser resolvido (áudio mono, sem letra)', vals: ['avisos', 'nada', 'tudo'], fmt: (v) => ({ avisos: 'Só problemas', nada: 'Nenhum', tudo: 'Tudo' }[v]) },
     { k: 'showQr', t: 'QR Codes na tela', d: 'Mostra os códigos para pedir música e reagir pelo celular', bool: true },
     { k: 'lyricsDelay', t: 'Atraso padrão da letra', d: 'Use se a TV/caixa de som tiver atraso de áudio (Bluetooth)', vals: [0, 0.15, 0.3, 0.5, -0.15], fmt: (v) => (v > 0 ? '+' : '') + v.toFixed(2) + 's' },
@@ -891,7 +895,7 @@
       SETTINGS_UI.forEach((it) => {
         if (it.section) { html += '<div class="section-title">' + it.section + '</div>'; return; }
         const v = st[it.k];
-        html += '<button class="setting" data-f data-act="setting" data-k="' + it.k + '"><div class="lbl"><b>' + it.t + '</b>' + (it.d ? '<small>' + it.d + '</small>' : '') + '</div>' +
+        html += '<button class="setting" data-f data-act="setting" data-k="' + it.k + '"><div class="lbl"><b>' + it.t + '</b>' + (it.d ? '<small>' + esc(typeof it.d === 'function' ? it.d() : it.d) + '</small>' : '') + '</div>' +
           (it.bool ? '<span class="toggle' + (v ? ' on' : '') + '"></span>' : '<span class="val">' + esc(it.fmt(v)) + '</span>') + '</button>';
       });
       html += '<div class="section-title">Biblioteca</div>' +
@@ -1138,7 +1142,7 @@
     p = p || GUEST;
     S.lastSinger = p.id;
     const item = { qid: rid(), songId: s.id, pid: p.id, singer: { name: p.name, emoji: p.emoji, color: p.color }, from: opts.from || null, cid: opts.cid || null, added: Date.now() };
-    if (s.kind === 'music' && !s.lyr && S.settings.autoLyrics) autoLyrics(s, { silent: false, force: true });
+    if (!s.lyr && S.settings.autoLyrics && (s.kind === 'music' || bgOn(s))) autoLyrics(s, { silent: false, force: true, any: true });
     if (opts.now) { startItem(item); return; }
     S.queue.push(item);
     S.queue = fairOrder(S.queue);
@@ -1160,6 +1164,21 @@
     queueChanged();
     if (!it) { if (fromUser) toast('A fila está vazia'); goHome(); return; }
     if (fromUser || !S.settings.introSecs) startItem(it); else showIntro(it);
+  }
+
+  // ================================================================== Fundo do Palco
+  function bgOn(s) { const m = S.meta[s.id] || {}; return (m.bg || S.settings.bgMode) === 'palco'; }
+  function wantsLyrics(s) { return bgOn(s) || !(s.kind === 'karaoke' && s.type === 'video'); }
+  function themeFor(s) {
+    const t = S.settings.bgTheme;
+    if (t && t !== 'auto') return t;
+    if (new Date().getMonth() === 11) return 'natal';
+    return ['neon', 'disco', 'luau'][hash(s.id) % 3];
+  }
+  async function applyBg(s) {
+    const on = bgOn(s);
+    P.el.classList.toggle('palco-bg', on);
+    if (on) await PalcoBg.render($('#palcoBg'), themeFor(s)); else PalcoBg.hide($('#palcoBg'));
   }
 
   // ================================================================== player
@@ -1219,7 +1238,9 @@
     lyricsData = null;
     lyricsView.set(null);
     P.el.classList.remove('lyrics-on');
-    const wantLyrics = !(s.kind === 'karaoke' && s.type === 'video');
+    const wantLyrics = wantsLyrics(s);
+    applyBg(s);
+    P.trimStart = m.trimStart || 0; P.trimEnd = m.trimEnd || 0;
     if (wantLyrics) {
       loadLyricsFor(s).then((txt) => {
         if (S.now !== item || !txt) return;
@@ -1247,6 +1268,7 @@
     video.src = '/media/' + encodeURIComponent(s.id);
     video.currentTime = 0;
     try { await video.play(); } catch (e) { if (e && e.name !== 'AbortError') console.warn(e); }
+    if (P.trimStart && video.currentTime < P.trimStart) video.currentTime = P.trimStart;
     if (s.kind === 'music' && !s.lyr) { if (autoBusy.has(s.id)) statusToast('🔎 Procurando a letra na internet…', 4500, false); else statusToast('Sem letra para esta música. Use 📝 Buscar letra, no topo.', 4500, true); }
 
     // histórico
@@ -1278,6 +1300,7 @@
     loopId = requestAnimationFrame(loop);
     if (!S.now) return;
     const t = video.currentTime;
+    if (P.trimEnd && t >= P.trimEnd && !video.paused && current === 'player') { finishPerformance(true); return; }
     if (lyricsData) lyricsView.update(lyricsTime());
     if (ts - P.lastProg > 250) {
       P.lastProg = ts;
@@ -1286,7 +1309,8 @@
       $('#pDur').textContent = fmtTime(d);
       $('#pBar').style.width = d ? (t / d * 100).toFixed(2) + '%' : '0';
       // aviso de próximo
-      if (d && d - t < 20 && S.queue[0] && !P.nextShown) {
+      const endAt = P.trimEnd || d;
+      if (endAt && endAt - t < 20 && S.queue[0] && !P.nextShown) {
         P.nextShown = true;
         const ns = S.byId.get(S.queue[0].songId), np = profileOf(S.queue[0]);
         if (ns) {
@@ -1354,7 +1378,8 @@
     const box = $('#pStatus');
     if (!s || !box) return;
     const chips = [];
-    const wantLyrics = !(s.kind === 'karaoke' && s.type === 'video');
+    const wantLyrics = wantsLyrics(s);
+    if (bgOn(s)) chips.push(['', '🖼 Fundo do Palco']);
     if (s.kind === 'karaoke') chips.push(['', '🎤 Karaokê: voz original mantida']);
     else if (P.mono) chips.push(['warn', '⚠️ Áudio mono: a voz não sai']);
     else if (engine.channel !== 'stereo') chips.push(['', '🎧 ' + (engine.channel === 'left' ? 'Só canal esquerdo' : 'Só canal direito')]);
@@ -1386,6 +1411,9 @@
       (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
       (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button></span>' : '') +
       '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
+      '<button class="btn" data-f data-pc="bg"><span class="ic">🖼</span><span class="tx">' + (bgOn(s) ? 'Vídeo original' : 'Fundo do Palco') + '</span></button>' +
+      '<span class="p-group"><button class="btn" data-f data-pc="trimStart" title="A música passa a começar neste ponto">✂️ Começar daqui</button><button class="btn" data-f data-pc="trimEnd" title="A música passa a terminar neste ponto">Terminar aqui</button>' +
+      ((m.trimStart || m.trimEnd) ? '<button class="btn" data-f data-pc="trimClear" title="Tirar os cortes">✕</button>' : '') + '</span>' +
       '<button class="btn" data-f data-pc="stop"><span class="ic">✕</span><span class="tx">Sair</span></button>';
     $$('[data-pc]', box).forEach((b) => b.onclick = () => playerCmd(b.dataset.pc));
     if (focusedAct) { const f = $('[data-pc="' + focusedAct + '"]', box); if (f) Nav.focus(f, { scroll: false }); }
@@ -1399,7 +1427,7 @@
     switch (cmd) {
       case 'pause': case 'playpause': if (video.paused) video.play(); else video.pause(); break;
       case 'play': video.play(); break;
-      case 'restart': video.currentTime = 0; video.play(); if (scorer) scorer.reset(); toast('↺ Do começo'); break;
+      case 'restart': video.currentTime = P.trimStart || 0; video.play(); if (scorer) scorer.reset(); toast('↺ Do começo'); break;
       case 'next': finishPerformance(false); return;
       case 'stop': stopPlayer(); return;
       case 'findlyrics': {
@@ -1440,6 +1468,35 @@
         toast(c === 'stereo' ? '🎧 Estéreo' : c === 'left' ? '🎧 Só canal esquerdo (karaokês com voz guia num canal)' : '🎧 Só canal direito');
         break;
       }
+      case 'bg': {
+        const on = !bgOn(s);
+        setMeta(s.id, { bg: on ? 'palco' : 'video' });
+        const ns = S.byId.get(s.id);
+        applyBg(ns);
+        if (on && !lyricsData) {
+          loadLyricsFor(ns).then((txt) => {
+            if (txt && Lyrics.isSynced(txt) && S.now && S.now.songId === s.id) { lyricsData = Lyrics.parseLRC(txt); lyricsView.set(lyricsData); P.el.classList.add('lyrics-on'); updateStatus(); renderControls(); }
+            else if (!txt && S.settings.autoLyrics) autoLyrics(ns, { silent: false, force: true, any: true });
+          });
+        } else if (!on && !wantsLyrics(ns)) { lyricsData = null; lyricsView.set(null); P.el.classList.remove('lyrics-on'); }
+        toast(on ? '🖼 Fundo do Palco' : '🎬 Vídeo original');
+        break;
+      }
+      case 'trimStart': {
+        const v = Math.round(video.currentTime * 10) / 10;
+        if (P.trimEnd && v > P.trimEnd - 5) { toast('O começo precisa ser antes do fim'); break; }
+        setMeta(s.id, { trimStart: v }); P.trimStart = v;
+        toast('✂️ Esta música vai começar em ' + fmtTime(v));
+        break;
+      }
+      case 'trimEnd': {
+        const v = Math.round(video.currentTime * 10) / 10;
+        if (v < (P.trimStart || 0) + 5) { toast('O fim precisa ser depois do começo'); break; }
+        setMeta(s.id, { trimEnd: v }); P.trimEnd = v;
+        toast('✂️ Esta música vai terminar em ' + fmtTime(v));
+        break;
+      }
+      case 'trimClear': setMeta(s.id, { trimStart: null, trimEnd: null }); P.trimStart = 0; P.trimEnd = 0; toast('✂️ Cortes removidos'); break;
       case 'seek+': video.currentTime = Math.min((video.duration || 0) - 1, video.currentTime + 10); toast('⏩ +10s'); break;
       case 'seek-': video.currentTime = Math.max(0, video.currentTime - 10); toast('⏪ −10s'); break;
     }
@@ -1539,6 +1596,7 @@
   });
 
   function stopPlayer() {
+    PalcoBg.hide($('#palcoBg')); P.el.classList.remove('palco-bg');
     video.pause();
     video.removeAttribute('src');
     video.load();
@@ -1572,6 +1630,7 @@
     }
     video.removeAttribute('src');
     video.load();
+    PalcoBg.hide($('#palcoBg')); P.el.classList.remove('palco-bg');
     S.now = null;
     if (result) {
       const p = profileOf(item);
@@ -1918,7 +1977,7 @@
   const autoBusy = new Set();
   async function autoLyrics(s, opts) {
     opts = opts || {};
-    if (!s || s.kind !== 'music' || s.lyr || autoBusy.has(s.id)) return false;
+    if (!s || (s.kind !== 'music' && !opts.any) || s.lyr || autoBusy.has(s.id)) return false;
     const m = S.meta[s.id] || {};
     if (!opts.force && m.lyrTried && Date.now() - m.lyrTried < 3 * 86400000) return false;
     autoBusy.add(s.id);
@@ -2051,6 +2110,10 @@
           toast('📱 Letra recebida do celular');
           useLyricsText(String(d.text || ''));
         }
+        break;
+      case 'bg_uploaded':
+        PalcoBg.resetCache();
+        toast('🖼 Fundo recebido: ' + d.file, 3500);
         break;
       case 'uploaded':
         toast('📥 Recebido: ' + d.file, 3500);
