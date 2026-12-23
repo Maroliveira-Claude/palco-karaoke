@@ -109,7 +109,7 @@ public class LinuxMain {
             cmd.addAll(Arrays.asList(browser, "--app=" + url, "--user-data-dir=" + profile.getAbsolutePath(),
                     "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
                     "--disable-features=Translate,MediaRouter", "--start-maximized", "--class=palco-karaoke",
-                    "--use-fake-ui-for-media-stream", "--disable-background-networking", "--disable-component-update", "--disable-sync"));
+                    "--disable-background-networking", "--disable-component-update", "--disable-sync"));
         } else if (browser != null) {
             File profile = new File(dataRoot, "janela-firefox");
             profile.mkdirs();
