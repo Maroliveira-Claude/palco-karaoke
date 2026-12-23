@@ -276,7 +276,7 @@
         if (!$('#modals .modal')) rerender();
         loadThumbs();
         checkOrderAll();
-        if (S.settings.autoLyrics) for (const so of fresh) if (so.kind === 'music') autoLyrics(so, { silent: true });
+        if (S.settings.autoLyrics) for (const so of fresh) if (needsLyrics(so)) autoLyrics(so, { silent: true, any: true });
       }
     } catch (e) { /* tenta de novo depois */ }
     refreshing = false;
@@ -293,8 +293,9 @@
     }
   }
 
+  function needsLyrics(s) { return !s.lyr && (s.kind === 'music' || (s.kind === 'karaoke' && bgOn(s))); }
   function kindPill(s) {
-    if (s.kind === 'karaoke') return '<span class="pill kara">🎤 Karaokê</span>';
+    if (s.kind === 'karaoke') return '<span class="pill kara">🎤 Karaokê' + (bgOn(s) ? (s.lyr ? ' · 📝' : ' · sem letra') : '') + '</span>';
     if (s.lyr) return '<span class="pill magic">✨ Vira karaokê</span>';
     return '<span class="pill nolyr">♪ Sem letra</span>';
   }
@@ -696,7 +697,7 @@
       if (libState.filter === 'fav') list = list.filter((s) => s.fav);
       else if (libState.filter === 'karaoke') list = list.filter((s) => s.kind === 'karaoke');
       else if (libState.filter === 'music') list = list.filter((s) => s.kind === 'music');
-      else if (libState.filter === 'nolyr') list = list.filter((s) => s.kind === 'music' && !s.lyr);
+      else if (libState.filter === 'nolyr') list = list.filter(needsLyrics);
       else if (libState.filter === 'folder') list = list.filter((s) => (s.folder || 'Minhas músicas') === libState.folder);
       if (libState.sort === 'artist') list = list.slice().sort((a, b) => norm(a.artist).localeCompare(norm(b.artist)) || norm(a.title).localeCompare(norm(b.title)));
       else if (libState.sort === 'new') list = list.slice().sort((a, b) => b.mtime - a.mtime);
@@ -706,7 +707,7 @@
         (libState.filter === 'folder' ? '📁 ' + esc(libState.folder) : 'Biblioteca') + '</h1><span class="grow"></span>' +
         '<button class="btn small" data-f data-act="libsort">Ordem: ' + sorts[libState.sort] + '</button>' +
         '<button class="btn small" data-f data-act="go" data-to="folders">📁 Pastas de músicas</button>' +
-        (S.songs.some((s) => s.kind === 'music' && !s.lyr) ? '<button class="btn small" data-f data-act="autoAll">✨ Buscar letras de todas</button>' : '') +
+        (S.songs.some(needsLyrics) ? '<button class="btn small" data-f data-act="autoAll">✨ Buscar letras de todas</button>' : '') +
         '</div><div class="chips" data-group="chips">' +
         filters.map((f) => '<button class="chip' + (libState.filter === f[0] ? ' on' : '') + '" data-f data-act="libfilter" data-v="' + f[0] + '">' + f[1] + '</button>').join('') +
         (libState.filter === 'folder' ? '<button class="chip on" data-f data-act="libfilter" data-v="all">📁 ' + esc(libState.folder) + ' ✕</button>' : '') +
@@ -952,7 +953,7 @@
     render(el) {
       const url = S.info.remote;
       const canPick = IS_DESKTOP || (NATIVE && NATIVE.canPickFiles && NATIVE.canPickFiles());
-      const pending = S.songs.filter((s) => s.kind === 'music' && !s.lyr).length;
+      const pending = S.songs.filter(needsLyrics).length;
       el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>Adicionar músicas</h1></div>' +
         '<div class="panels">' +
         '<div class="panel"><h3>📱 Pelo celular <span class="pill ok">recomendado</span></h3><p>Abra o controle pelo QR Code e vá em <b>Enviar</b>. Funciona com vídeos e músicas do celular.</p>' +
@@ -2015,7 +2016,8 @@
   }
 
   // confere no banco de letras se "A - B" é "Artista - Música" ou o contrário
-  const sameName = (a, b) => { a = norm(a).replace(/[^a-z0-9]/g, ''); b = norm(b).replace(/[^a-z0-9]/g, ''); return !!a && !!b && (a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0); };
+  const simpleName = (x) => norm(x).replace(/\s+(?:&|e|and|y|feat\.?|ft\.?)\s+/g, ' ').replace(/[^a-z0-9]/g, '');
+  const sameName = (a, b) => { a = simpleName(a); b = simpleName(b); return !!a && !!b && (a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0); };
   let orderBusy = false;
   async function checkOrderAll() {
     if (orderBusy) return;
@@ -2039,14 +2041,14 @@
   }
 
   async function autoLyricsAll() {
-    const list = S.songs.filter((s) => s.kind === 'music' && !s.lyr);
+    const list = S.songs.filter(needsLyrics);
     if (!list.length) { toast('Nada para buscar'); return; }
     let ok = 0;
     for (let i = 0; i < list.length; i++) {
       toast('✨ Buscando letras ' + (i + 1) + '/' + list.length + '…', 4000);
-      if (await autoLyrics(list[i], { silent: true, force: true })) ok++;
+      if (await autoLyrics(list[i], { silent: true, force: true, any: true })) ok++;
     }
-    toast('✨ ' + ok + ' de ' + mus(list.length) + (ok === 1 ? ' virou karaokê' : ' viraram karaokê') + (ok < list.length ? '. As outras: use “Transformar em karaokê”.' : '!'), 6000);
+    toast('✨ ' + ok + ' de ' + mus(list.length) + (ok === 1 ? ' ganhou letra' : ' ganharam letra') + (ok < list.length ? '. As outras: use “Transformar em karaokê”.' : '!'), 6000);
     rerender();
   }
 
@@ -2127,7 +2129,7 @@
     await loadLibrary(false);
     const fresh = S.songs.filter((s) => !before.has(s.id));
     rerender();
-    if (S.settings.autoLyrics) for (const s of fresh) if (s.kind === 'music') await autoLyrics(s, { silent: false });
+    if (S.settings.autoLyrics) for (const s of fresh) if (needsLyrics(s)) await autoLyrics(s, { silent: false, any: true });
   }, 1200);
 
   function snapshot() {
