@@ -180,6 +180,9 @@
   function isHidden(r) {
     const when = S.hidden.songs[r.id];
     if (!when) return false;
+    // músicas da pasta do Palco nunca ficam ocultas (lá só existe "Remover");
+    // limpa marcas antigas de versões anteriores
+    if (r.src === 'palco') { delete S.hidden.songs[r.id]; saveHidden(); return false; }
     // arquivo baixado de novo depois de ocultado: volta a aparecer
     if (typeof when === 'number' && r.mtime > when + 1000) { delete S.hidden.songs[r.id]; saveHidden(); return false; }
     return true;
