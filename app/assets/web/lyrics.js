@@ -172,14 +172,14 @@
           acc += l;
         }
       }
-      const state = curWord + ':' + Math.round(curP * 20);
+      // a palavra acende inteira quando começa (sem pintar meia palavra: fica limpo em qualquer tela)
+      const state = String(curWord);
       if (this.lastWordState[slot] === state) return;
       this.lastWordState[slot] = state;
       for (let i = 0; i < spans.length; i++) {
         const s = spans[i];
-        const cls = i < curWord ? 'w sung' : i === curWord ? 'w cur' : 'w';
+        const cls = i <= curWord ? 'w sung' : 'w';
         if (s.className !== cls) s.className = cls;
-        if (i === curWord) s.style.setProperty('--p', Math.round(curP * 100) + '%');
       }
     }
 

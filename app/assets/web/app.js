@@ -168,8 +168,24 @@
     return s;
   }
 
+  // ajustes de reprodução valem para um arquivo; se o arquivo com o mesmo nome mudou, começam do zero
+  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried'];
+  function checkFileChanges(list) {
+    let changed = false;
+    (list || []).forEach((r) => {
+      const m = S.meta[r.id];
+      if (!m) return;
+      const sig = r.size + ':' + r.mtime;
+      if (m.fsig === sig) return;
+      if (m.fsig || PER_FILE.some((k) => m[k] != null)) PER_FILE.forEach((k) => { delete m[k]; });
+      m.fsig = sig;
+      changed = true;
+    });
+    if (changed) saveMeta();
+  }
+
   function rebuildSongs(rawList) {
-    if (rawList) S.raw = rawList;
+    if (rawList) { S.raw = rawList; checkFileChanges(rawList); }
     S.songs = (S.raw || []).filter((r) => !isHidden(r)).map(buildSong);
     S.songs.sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
     S.byId = new Map(S.songs.map((s) => [s.id, s]));

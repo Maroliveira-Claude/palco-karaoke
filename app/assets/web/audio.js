@@ -38,12 +38,12 @@
 
       // graves do centro voltam (baixo e bumbo costumam ficar no meio)
       const lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter();
-      [lp1, lp2].forEach((f) => { f.type = 'lowpass'; f.frequency.value = 150; f.Q.value = 0.707; });
+      [lp1, lp2].forEach((f) => { f.type = 'lowpass'; f.frequency.value = 120; f.Q.value = 0.707; });
       mid.connect(lp1); lp1.connect(lp2);
       // um pouco de brilho do centro (pratos), abaixo da faixa da voz
       const hp1 = ctx.createBiquadFilter(), hp2 = ctx.createBiquadFilter();
-      [hp1, hp2].forEach((f) => { f.type = 'highpass'; f.frequency.value = 9000; f.Q.value = 0.707; });
-      const air = g(0.6);
+      [hp1, hp2].forEach((f) => { f.type = 'highpass'; f.frequency.value = 11500; f.Q.value = 0.707; });
+      const air = g(0.3);
       mid.connect(hp1); hp1.connect(hp2); hp2.connect(air);
 
       // Lados (L−R) com a mesma polaridade nos dois canais: funciona também em

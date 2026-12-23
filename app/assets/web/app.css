@@ -365,13 +365,8 @@ textarea.input { min-height: 10rem; resize: vertical; line-height: 1.4; }
 }
 .ly-line.upcoming { opacity: .8; transform: scale(.94); }
 .ly-line.empty { opacity: 0; }
-.ly-line .w { transition: color .08s; }
+.ly-line .w { transition: color .18s ease-out, -webkit-text-stroke-color .18s ease-out; }
 .ly-line .w.sung { color: #67e8f9; -webkit-text-stroke-color: #0b1b3a; }
-.ly-line .w.cur {
-  color: transparent; text-shadow: none;
-  background-image: linear-gradient(90deg, #67e8f9 var(--p, 0%), #ffffff var(--p, 0%));
-  -webkit-background-clip: text; background-clip: text;
-}
 .ly-line.sz-m { font-size: 2.4rem; }
 .ly-line.sz-s { font-size: 1.95rem; }
 .ly-line.sz-xs { font-size: 1.6rem; }
