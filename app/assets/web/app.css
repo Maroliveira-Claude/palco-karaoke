@@ -618,6 +618,15 @@ body.in-player #toast.show { transform: translate(-50%, 0); }
 .pb-slide { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; object-fit: cover; background-size: cover; background-position: center; opacity: 0; transform: scale(1.02); transition: opacity 1.5s ease, transform 13s linear; }
 .pb-slide.on { opacity: 1; transform: scale(1.12); }
 
+/* acertar a letra */
+.sync-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(52rem, 90vw); text-align: center; padding: 2rem 2.2rem; border-radius: 1.6rem;
+  background: rgba(10, 6, 26, .88); border: 2px solid rgba(251, 191, 36, .7); box-shadow: 0 2rem 5rem rgba(0,0,0,.6); z-index: 5; }
+.sync-box .k { color: var(--gold); font-weight: 900; letter-spacing: .12em; text-transform: uppercase; font-size: .9rem; }
+.sync-box .q { margin: .6rem 0 1rem; color: #e9e5ff; font-size: 1.1rem; }
+.sync-box .l { font-size: 2.2rem; font-weight: 900; color: #67e8f9; line-height: 1.2; animation: pulse 1.2s ease infinite; }
+.sync-box .h { margin-top: 1rem; color: var(--dim); font-size: .85rem; }
+#player.syncing .lyrics, #player.syncing .p-controls { display: none; }
+
 /* configurações de fundo e envio de fundos */
 .theme-row { display: flex; gap: .6rem; flex-wrap: wrap; }
 @media (max-aspect-ratio: 1/1) { .pb-tree { font-size: 6rem; } .pb-palm { font-size: 6rem; } .pb-ball { font-size: 4rem; } }

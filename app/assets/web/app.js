@@ -1410,7 +1410,7 @@
       '<button class="btn" data-f data-pc="next"><span class="ic">⏭</span><span class="tx">Próxima' + (S.queue.length ? ' (' + S.queue.length + ')' : '') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="vocal-">−</button><span class="lbl">🎙 Voz <b>' + Math.round(engine.vocal * 100) + '%</b></span><button class="btn" data-f data-pc="vocal+">+</button></span>' +
       (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
-      (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button></span>' : '') +
+      (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button><button class="btn" data-f data-pc="syncLyr" title="Aperte OK quando o cantor deveria começar a primeira frase">🎯 Acertar</button></span>' : '') +
       '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
       '<button class="btn" data-f data-pc="bg"><span class="ic">🖼</span><span class="tx">' + (bgOn(s) ? 'Vídeo original' : 'Fundo do Palco') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="trimStart" title="A música passa a começar neste ponto">✂️ Começar daqui</button><button class="btn" data-f data-pc="trimEnd" title="A música passa a terminar neste ponto">Terminar aqui</button>' +
@@ -1483,6 +1483,31 @@
         toast(on ? '🖼 Fundo do Palco' : '🎬 Vídeo original');
         break;
       }
+      case 'syncLyr': {
+        if (!lyricsData || !lyricsData.lines.length) { toast('Esta música ainda não tem letra'); break; }
+        const first = lyricsData.lines[0];
+        $('#syncLine').textContent = first.text;
+        P.syncing = true;
+        P.syncStarted = Date.now();
+        P.el.classList.add('syncing');
+        $('#syncBox').classList.remove('hidden');
+        hideControls();
+        video.currentTime = P.trimStart || 0;
+        video.play();
+        break;
+      }
+      case 'syncTap': {
+        if (!P.syncing || !lyricsData) break;
+        const first = lyricsData.lines[0];
+        const t = Math.max(0, video.currentTime - 0.15); // tempo de reação
+        // lyricsTime() = tempo do vídeo − atraso − atraso geral + offset do LRC; queremos que dê first.t agora
+        const v = Math.round((t - first.t + (lyricsData.offset || 0) - (S.settings.lyricsDelay || 0)) * 10) / 10;
+        setMeta(s.id, { lyrDelay: v });
+        endLyricSync();
+        toast('🎯 Letra acertada (' + (v > 0 ? 'mais tarde ' : v < 0 ? 'mais cedo ' : '') + Math.abs(v).toFixed(1) + 's). Fica salvo para esta música.', 4500);
+        break;
+      }
+      case 'syncCancel': endLyricSync(); toast('Acerto da letra cancelado'); break;
       case 'trimStart': {
         const v = Math.round(video.currentTime * 10) / 10;
         if (P.trimEnd && v > P.trimEnd - 5) { toast('O começo precisa ser antes do fim'); break; }
@@ -1537,14 +1562,21 @@
     clearTimeout(controlsTimer);
     controlsTimer = setTimeout(hideControls, 4000);
   });
+  function endLyricSync() {
+    P.syncing = false;
+    P.el.classList.remove('syncing');
+    $('#syncBox').classList.add('hidden');
+  }
   P.el.addEventListener('click', (e) => {
-    if (e.target.closest('[data-pc]')) return;
+    if (e.target.closest('[data-pc]')) return; // o próprio botão "Acertar" não conta como toque
+    if (P.syncing) { if (Date.now() - P.syncStarted > 400) playerCmd('syncTap'); return; }
     if (P.el.classList.contains('controls-on')) hideControls(); else showControls();
     wake();
   });
   screens.player = {
     noAutoFocus: true,
     onBack() {
+      if (P.syncing) { playerCmd('syncCancel'); return true; }
       if (P.el.classList.contains('controls-on')) { hideControls(); return true; }
       const m = openModal('<h2>Parar a música?</h2><p class="sub">' + esc(($('#pTitle').textContent)) + '</p><div class="actions">' +
         '<button class="btn primary" data-f data-autofocus data-r="cont">▶ Continuar</button>' +
@@ -1560,6 +1592,10 @@
   Nav.onKey((e, dir, isEnter) => {
     if (current !== 'player' || $('#modals .modal')) return false;
     wake();
+    if (P.syncing) {
+      if ((isEnter || e.key === ' ') && Date.now() - P.syncStarted > 400) { playerCmd('syncTap'); return true; }
+      return true; // setas não fazem nada durante o acerto
+    }
     const ctrl = P.el.classList.contains('controls-on');
     if (!ctrl) {
       if (dir === 'left') { playerCmd('seek-'); return true; }
@@ -1597,6 +1633,7 @@
   });
 
   function stopPlayer() {
+    if (P.syncing) endLyricSync();
     PalcoBg.hide($('#palcoBg')); P.el.classList.remove('palco-bg');
     video.pause();
     video.removeAttribute('src');
@@ -1632,6 +1669,7 @@
     video.removeAttribute('src');
     video.load();
     PalcoBg.hide($('#palcoBg')); P.el.classList.remove('palco-bg');
+    if (P.syncing) endLyricSync();
     S.now = null;
     if (result) {
       const p = profileOf(item);
@@ -2066,7 +2104,7 @@
         }
       }
     } catch (e) { /* servidor ocupado */ }
-    setTimeout(pollEvents, 600);
+    setTimeout(pollEvents, P.syncing ? 120 : 600);
   }
 
   function handleEvent(d, from) {
