@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.0.6.tar.gz`](dist/palco-karaoke-linux-1.0.6.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.1.0.tar.gz`](dist/palco-karaoke-linux-1.1.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,14 +42,14 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.0.6.tar.gz
-cd palco-karaoke-linux-1.0.6
+tar xzf palco-karaoke-linux-1.1.0.tar.gz
+cd palco-karaoke-linux-1.1.0
 ./instalar.sh
 ```
 
 Depois procure **Palco Karaokê** no menu de aplicativos, ou rode `palco-karaoke` no terminal. Fechar a janela encerra o app.
 
-- **Músicas:** o app procura em **Música**, **Vídeos**, **Downloads**, `~/Karaoke` e nos pendrives/HDs (`/run/media/...`). O que você adiciona pelo app ou pelo celular vai para `~/Música/Palco`.
+- **Músicas:** a biblioteca é a pasta `~/Músicas/Palco`, mais as pastas que você adicionar em **Pastas de músicas** e os pendrives/HDs conectados (`/run/media/...`).
 - **Celular como controle:** funciona igual (QR Code na tela, mesmo Wi-Fi). Se tiver firewall ligado, libere a porta 8320: `sudo ufw allow 8320/tcp` ou `sudo firewall-cmd --add-port=8320/tcp`.
 - **Nota pelo microfone:** ative em **Ajustes**. Usa o microfone padrão do sistema (PipeWire/PulseAudio).
 - **Teclado:** setas e Enter navegam, Esc volta. O mouse também funciona.
@@ -66,12 +66,15 @@ Para gerar o pacote Linux de novo: `./build-linux.sh` (saída em `dist/`).
 
 Nomes no formato `Artista - Música.mp4` ou `00123 - Artista - Música.mp4` (com código) são lidos automaticamente.
 
-## Tirar músicas e pastas da biblioteca
+## Biblioteca: de onde vêm as músicas
 
-- **Uma música:** abra a música → **🙈 Tirar da biblioteca**. O arquivo continua onde está.
-- **Uma pasta inteira:** **Biblioteca → 📁 Pastas e ocultas → 🙈 Ocultar**. Ocultar uma pasta oculta também as subpastas.
-- **Voltar a mostrar:** na mesma tela, **👁 Mostrar** ou **Mostrar de novo**.
-- **Apagar o arquivo:** só para músicas da pasta do Palco (as que você enviou pelo app ou pelo celular): abra a música → **🗑 Apagar arquivo**.
+Como o KaraFun e outros apps do mercado, o Palco mostra só as músicas das pastas que você escolhe. Ele não vasculha o computador inteiro.
+
+- **Pasta do Palco**: sempre faz parte da biblioteca. No Linux é `~/Músicas/Palco` (ou `~/Música/Palco`). No Android é a pasta `Palco` do armazenamento. As músicas adicionadas pelo app e pelo celular vão para ela.
+- **Outras pastas**: **Biblioteca → 📁 Pastas de músicas → ➕ Adicionar pasta**. Para tirar, use **Remover da lista**. Os arquivos continuam no computador.
+- **Pendrives e cartões**: são lidos automaticamente (dá para desligar na mesma tela).
+- **A biblioteca se atualiza sozinha** em alguns segundos quando um arquivo entra, sai ou é baixado de novo.
+- **Remover uma música**: abra a música → **🗑 Remover música** (apaga o arquivo da pasta do Palco). Músicas de outras pastas ou de pendrives podem ser **ocultadas**.
 
 ## Música normal → karaokê
 

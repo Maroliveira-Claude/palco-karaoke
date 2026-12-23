@@ -13,7 +13,8 @@ public class DevMain {
             public InputStream openAsset(String path) throws IOException { return new FileInputStream(new File(assets, path)); }
             public File dataDir() { return data; }
             public File uploadDir() { File u = new File(media, "Palco"); u.mkdirs(); return u; }
-            public List<File> scanRoots() { return Collections.singletonList(media); }
+            public List<File> removableRoots() { return Collections.singletonList(media); }
+            public List<File> browseRoots() { return Collections.singletonList(media.getParentFile()); }
             public void log(String m) { System.out.println("[palco] " + m); }
         });
         int port = s.start(args.length > 3 ? Integer.parseInt(args[3]) : 8320);

@@ -49,7 +49,7 @@ public class LinuxMain {
             return;
         }
 
-        final File musicDir = userDir(home, "MUSIC", "Música", "Music");
+        final File musicDir = userDir(home, "MUSIC", "Músicas", "Música", "Music");
         final File uploadDir = new File(musicDir != null ? musicDir : home, "Palco");
         uploadDir.mkdirs();
 
@@ -61,7 +61,13 @@ public class LinuxMain {
             }
             public File dataDir() { return new File(dataRoot, "dados"); }
             public File uploadDir() { return uploadDir; }
-            public List<File> scanRoots() { return roots(home); }
+            public List<File> removableRoots() { return removable(); }
+            public List<File> browseRoots() {
+                List<File> r = new ArrayList<File>();
+                r.add(home);
+                r.addAll(removable());
+                return r;
+            }
             public void log(String m) { System.out.println("[palco] " + m); }
         });
         final int p = server.start(port);
@@ -157,20 +163,14 @@ public class LinuxMain {
 
     // ------------------------------------------------------------------ pastas
 
-    static List<File> roots(File home) {
+    /** Pendrives e HDs externos montados (udisks: /run/media/USUÁRIO/...). */
+    static List<File> removable() {
         LinkedHashSet<File> set = new LinkedHashSet<File>();
-        File music = userDir(home, "MUSIC", "Música", "Music");
-        File videos = userDir(home, "VIDEOS", "Vídeos", "Videos");
-        File down = userDir(home, "DOWNLOAD", "Downloads", "Transferências");
-        for (File f : new File[]{music, videos, down, new File(home, "Karaoke"), new File(home, "Karaokê")}) {
-            if (f != null && f.isDirectory()) set.add(f);
-        }
-        // pendrives e HDs externos
         String user = System.getProperty("user.name");
-        for (String base : new String[]{"/run/media/" + user, "/media/" + user, "/media", "/mnt"}) {
+        for (String base : new String[]{"/run/media/" + user, "/media/" + user}) {
             File[] kids = new File(base).listFiles();
             if (kids == null) continue;
-            for (File k : kids) if (k.isDirectory() && k.canRead() && !k.getName().equals(user)) set.add(k);
+            for (File k : kids) if (k.isDirectory() && k.canRead()) set.add(k);
         }
         return new ArrayList<File>(set);
     }

@@ -428,12 +428,14 @@ textarea.input { min-height: 10rem; resize: vertical; line-height: 1.4; }
 
 /* toast */
 #toast {
-  position: fixed; left: 50%; top: 4vh; transform: translate(-50%, -400%); z-index: 90; visibility: hidden;
+  position: fixed; left: 50%; bottom: 5vh; transform: translate(-50%, 400%); z-index: 90; visibility: hidden;
   background: rgba(20, 14, 44, .96); border: 1px solid rgba(255, 255, 255, .15); border-radius: 999px;
   padding: .7rem 1.4rem; font-weight: 700; box-shadow: 0 1rem 3rem rgba(0, 0, 0, .5); transition: transform .3s ease; border-radius: 1.4rem;
   max-width: 90vw; text-align: center;
 }
 #toast.show { transform: translate(-50%, 0); visibility: visible; }
+body.in-player #toast { bottom: auto; top: 4vh; transform: translate(-50%, -400%); }
+body.in-player #toast.show { transform: translate(-50%, 0); }
 
 /* ------------------------------------------------------------ vez do cantor / nota */
 .center-stage { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4vh 6vw; }

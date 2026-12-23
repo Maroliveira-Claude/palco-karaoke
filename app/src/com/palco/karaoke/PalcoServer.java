@@ -20,7 +20,10 @@ public class PalcoServer {
         InputStream openAsset(String path) throws IOException;
         File dataDir();
         File uploadDir();
-        List<File> scanRoots();
+        /** Pendrives, cartões e HDs externos conectados agora. */
+        List<File> removableRoots();
+        /** Onde o seletor de pastas começa (pasta pessoal, armazenamento interno, pendrives). */
+        List<File> browseRoots();
         void log(String msg);
     }
 
@@ -219,6 +222,15 @@ public class PalcoServer {
         }
         if (p.startsWith("/media/")) { sendMedia(r, out, p.substring(7)); return; }
         if (p.startsWith("/api/delete/") && r.method.equals("POST")) { handleDelete(out, p.substring(12)); return; }
+        if (p.equals("/api/sources")) {
+            if (r.method.equals("POST")) {
+                saveSources(readBodyString(r, 256 * 1024));
+                synchronized (libLock) { libraryJson = null; }
+                sendJson(out, "{\"ok\":true}");
+            } else sendJson(out, sourcesJson());
+            return;
+        }
+        if (p.equals("/api/fs")) { sendJson(out, browse(r.params.get("path"))); return; }
         if (p.startsWith("/api/sidecar/")) {
             File f = fileForId(p.substring(13));
             File lrc = f == null ? null : sidecar(f);
@@ -419,15 +431,20 @@ public class PalcoServer {
             Set<String> seen = new HashSet<String>();
             StringBuilder sb = new StringBuilder("[");
             int[] count = {0};
-            List<File> roots = new ArrayList<File>(host.scanRoots());
+            Sources src = loadSources();
+            List<File> roots = new ArrayList<File>();
+            List<String> kinds = new ArrayList<String>();
             File up = host.uploadDir();
-            if (up != null) roots.add(0, up);
-            for (File root : roots) {
-                if (root == null) continue;
+            if (up != null) { roots.add(up); kinds.add("palco"); }
+            for (String f : src.folders) { roots.add(new File(f)); kinds.add("pasta"); }
+            if (src.usb) for (File r : host.removableRoots()) { roots.add(r); kinds.add("usb"); }
+            for (int i = 0; i < roots.size(); i++) {
+                File root = roots.get(i);
+                if (root == null || !root.isDirectory()) continue;
                 String canon;
                 try { canon = root.getCanonicalPath(); } catch (IOException e) { canon = root.getAbsolutePath(); }
                 if (!seen.add(canon)) continue;
-                walk(root, root, 0, sb, count, seen);
+                walk(root, root, 0, sb, count, seen, kinds.get(i));
             }
             sb.append("]");
             libraryJson = sb.toString();
@@ -436,7 +453,7 @@ public class PalcoServer {
         }
     }
 
-    private void walk(File root, File dir, int depth, StringBuilder sb, int[] count, Set<String> seen) {
+    private void walk(File root, File dir, int depth, StringBuilder sb, int[] count, Set<String> seen, String kind) {
         if (depth > 8 || count[0] > 60000) return;
         File[] list = dir.listFiles();
         if (list == null) return;
@@ -449,7 +466,7 @@ public class PalcoServer {
                 String canon;
                 try { canon = f.getCanonicalPath(); } catch (IOException e) { continue; }
                 if (!seen.add(canon)) continue;
-                walk(root, f, depth + 1, sb, count, seen);
+                walk(root, f, depth + 1, sb, count, seen, kind);
             } else {
                 String e = ext(n);
                 if (!isMedia(e)) continue;
@@ -471,10 +488,99 @@ public class PalcoServer {
                   .append(",\"type\":").append(q(isVideo(e) ? "video" : "audio"))
                   .append(",\"ext\":").append(q(e))
                   .append(",\"lrc\":").append(sidecar(f) != null)
+                  .append(",\"src\":").append(q(kind))
                   .append('}');
                 count[0]++;
             }
         }
+    }
+
+    // ------------------------------------------------------------------ fontes (pastas da biblioteca)
+
+    static class Sources { boolean usb = true; List<String> folders = new ArrayList<String>(); }
+
+    /** Arquivo simples: primeira linha "usb=1" ou "usb=0"; depois, uma pasta por linha. */
+    private Sources loadSources() {
+        Sources s = new Sources();
+        File f = new File(host.dataDir(), "fontes.txt");
+        if (!f.exists()) return s;
+        try {
+            String txt = new String(readAll(new FileInputStream(f), 256 * 1024), UTF8);
+            for (String line : txt.split("\n")) {
+                line = line.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("usb=")) s.usb = !line.equals("usb=0");
+                else if (line.startsWith("/") && !s.folders.contains(line)) s.folders.add(line);
+            }
+        } catch (IOException ignored) {}
+        return s;
+    }
+
+    private void saveSources(String body) throws IOException {
+        File dir = host.dataDir();
+        dir.mkdirs();
+        StringBuilder clean = new StringBuilder();
+        for (String line : body.split("\n")) {
+            line = line.trim();
+            if (line.startsWith("usb=") || (line.startsWith("/") && !line.contains("\u0000"))) clean.append(line).append('\n');
+        }
+        FileOutputStream fo = new FileOutputStream(new File(dir, "fontes.txt"));
+        try { fo.write(clean.toString().getBytes(UTF8)); } finally { fo.close(); }
+    }
+
+    private String sourcesJson() {
+        Sources s = loadSources();
+        StringBuilder sb = new StringBuilder("{\"usb\":").append(s.usb).append(",\"palco\":");
+        File up = host.uploadDir();
+        sb.append(q(up == null ? "" : up.getAbsolutePath())).append(",\"folders\":[");
+        for (int i = 0; i < s.folders.size(); i++) {
+            if (i > 0) sb.append(',');
+            File f = new File(s.folders.get(i));
+            sb.append("{\"path\":").append(q(s.folders.get(i))).append(",\"ok\":").append(f.isDirectory() && f.canRead()).append('}');
+        }
+        sb.append("],\"removable\":[");
+        List<File> rem = host.removableRoots();
+        for (int i = 0; i < rem.size(); i++) { if (i > 0) sb.append(','); sb.append(q(rem.get(i).getAbsolutePath())); }
+        return sb.append("]}").toString();
+    }
+
+    /** Lista as subpastas de uma pasta (para o seletor de pastas do app). */
+    private String browse(String path) {
+        StringBuilder sb = new StringBuilder("{");
+        if (path == null || path.isEmpty()) {
+            sb.append("\"path\":\"\",\"parent\":null,\"media\":0,\"dirs\":[");
+            List<File> roots = host.browseRoots();
+            boolean first = true;
+            for (File r : roots) {
+                if (!r.isDirectory()) continue;
+                if (!first) sb.append(',');
+                first = false;
+                sb.append("{\"name\":").append(q(r.getAbsolutePath())).append(",\"path\":").append(q(r.getAbsolutePath())).append('}');
+            }
+            return sb.append("]}").toString();
+        }
+        File dir = new File(path);
+        File parent = dir.getParentFile();
+        sb.append("\"path\":").append(q(dir.getAbsolutePath())).append(",\"parent\":").append(parent == null ? "null" : q(parent.getAbsolutePath()));
+        File[] list = dir.listFiles();
+        int media = 0;
+        List<File> dirs = new ArrayList<File>();
+        if (list != null) {
+            for (File f : list) {
+                if (f.getName().startsWith(".")) continue;
+                if (f.isDirectory()) dirs.add(f);
+                else if (isMedia(ext(f.getName()))) media++;
+            }
+        }
+        Collections.sort(dirs, new Comparator<File>() {
+            public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
+        });
+        sb.append(",\"media\":").append(media).append(",\"dirs\":[");
+        for (int i = 0; i < dirs.size() && i < 500; i++) {
+            if (i > 0) sb.append(',');
+            sb.append("{\"name\":").append(q(dirs.get(i).getName())).append(",\"path\":").append(q(dirs.get(i).getAbsolutePath())).append('}');
+        }
+        return sb.append("]}").toString();
     }
 
     // ------------------------------------------------------------------ mídia

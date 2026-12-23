@@ -176,18 +176,13 @@
     publishLibrary();
   }
 
-  // ---------------- músicas e pastas ocultas
-  const dirOf = (path) => String(path || '').slice(0, String(path || '').lastIndexOf('/')) || '/';
+  // ---------------- músicas ocultas (de pendrives e pastas adicionadas; as da pasta do Palco são apagadas)
   function isHidden(r) {
-    const h = S.hidden;
-    const when = h.songs[r.id];
-    if (when) {
-      // "true" = ocultada numa versão antiga; número = quando foi ocultada
-      if (typeof when === 'number' && r.mtime > when + 1000) { delete h.songs[r.id]; saveHidden(); }
-      else return true;
-    }
-    const d = dirOf(r.path);
-    return h.folders.some((f) => d === f || d.indexOf(f + '/') === 0);
+    const when = S.hidden.songs[r.id];
+    if (!when) return false;
+    // arquivo baixado de novo depois de ocultado: volta a aparecer
+    if (typeof when === 'number' && r.mtime > when + 1000) { delete S.hidden.songs[r.id]; saveHidden(); return false; }
+    return true;
   }
   const saveHidden = () => store.save('hidden', () => S.hidden);
   function hideSong(s) {
@@ -195,15 +190,7 @@
     S.queue = S.queue.filter((it) => it.songId !== s.id); queueChanged();
     rebuildSongs();
   }
-  function setFolderHidden(dir, hide) {
-    S.hidden.folders = S.hidden.folders.filter((f) => f !== dir);
-    if (hide) S.hidden.folders.push(dir);
-    saveHidden();
-    rebuildSongs();
-    S.queue = S.queue.filter((it) => S.byId.has(it.songId)); queueChanged();
-  }
   function hiddenCount() { return (S.raw || []).filter(isHidden).length; }
-  function inUploadDir(s) { const u = S.info.uploadDir; return !!u && String(s.path || '').indexOf(u + '/') === 0; }
 
   function refreshSong(id) {
     const raw = (S.raw || []).find((r) => r.id === id);
@@ -219,6 +206,26 @@
     S.meta[id] = Object.assign({}, S.meta[id] || {}, patch);
     saveMeta();
     refreshSong(id);
+  }
+
+  // a biblioteca acompanha as pastas sozinha (arquivo novo, apagado ou renomeado)
+  const libSig = (list) => (list || []).map((r) => r.id + ':' + r.mtime).sort().join('|');
+  let refreshing = false;
+  async function autoRefreshLibrary() {
+    if (refreshing || ['home', 'library', 'search', 'folders', 'import', 'queue'].indexOf(current) < 0 || $('#modals .modal')) return;
+    refreshing = true;
+    try {
+      const list = await api.get('/api/library?rescan=1');
+      if (libSig(list) !== libSig(S.raw)) {
+        const before = new Set((S.raw || []).map((r) => r.id));
+        rebuildSongs(list);
+        const fresh = S.songs.filter((so) => !before.has(so.id));
+        if (fresh.length) toast('🎵 ' + (fresh.length === 1 ? 'Nova música: ' + fresh[0].title : mus(fresh.length) + ' novas'));
+        if (!$('#modals .modal')) rerender();
+        if (S.settings.autoLyrics) for (const so of fresh) if (so.kind === 'music') autoLyrics(so, { silent: true });
+      }
+    } catch (e) { /* tenta de novo depois */ }
+    refreshing = false;
   }
 
   async function loadLibrary(rescan) {
@@ -299,6 +306,7 @@
     const el = document.getElementById(name);
     const prev = current;
     current = name;
+    document.body.classList.toggle('in-player', name === 'player');
     if (screens[name] && screens[name].render) screens[name].render(el, opts || {}, prev);
     el.classList.add('active');
     if (!(screens[name] && screens[name].noAutoFocus)) setTimeout(() => Nav.focusFirst(el), 30);
@@ -350,10 +358,8 @@
     back: () => goBack(),
     playQueue: () => playNext(true),
     rescan: async () => {
-      toast('Procurando músicas…');
       await loadLibrary(true);
-      const hid = hiddenCount();
-      toast(mus(S.songs.length) + (S.songs.length === 1 ? ' na biblioteca' : ' na biblioteca') + (hid ? ' · ' + mus(hid) + (hid === 1 ? ' oculta' : ' ocultas') + ' (Biblioteca → Pastas e ocultas)' : ''), hid ? 6000 : 2600);
+      toast('🎵 ' + mus(S.songs.length) + ' na biblioteca');
       rerender();
     },
     pick: () => { if (NATIVE && NATIVE.canPickFiles()) NATIVE.pickFiles(); else if (IS_DESKTOP) pickLocalFiles(); else toast('Use o celular para enviar músicas'); },
@@ -401,17 +407,12 @@
         (remote ? '<div class="qr-box"><div class="qr">' + qrImg(remote) + '</div><small>Aponte a câmera do celular para pedir músicas e reagir</small></div>' : '') +
         '</div>';
 
-      const hidN = hiddenCount();
-      if (!S.songs.length && hidN) {
-        html += '<div class="empty"><div class="big-ic">🙈</div><h3>' + (hidN === 1 ? 'Sua música está oculta' : 'Suas ' + hidN + ' músicas estão ocultas') + '</h3>' +
-          '<p>O Palco encontrou os arquivos, mas eles estão ocultos (música tirada da biblioteca ou pasta oculta).</p>' +
+      if (!S.songs.length) {
+        html += '<div class="empty"><div class="big-ic">🎵</div><h3>Nenhuma música na biblioteca</h3>' +
+          '<p>Coloque vídeos ou músicas na pasta do Palco' + (S.info.uploadDir ? ' (<b>' + esc(S.info.uploadDir) + '</b>)' : '') + ', envie pelo celular ou escolha outras pastas e pendrives.</p>' +
           '<div class="actions" style="justify-content:center;display:flex;gap:.7rem;flex-wrap:wrap">' +
-          '<button class="btn primary" data-f data-autofocus data-act="go" data-to="folders">👁 Ver pastas e ocultas</button><button class="btn" data-f data-act="rescan">🔄 Procurar de novo</button></div></div>';
-      } else if (!S.songs.length) {
-        html += '<div class="empty"><div class="big-ic">🎵</div><h3>Sua biblioteca está vazia</h3>' +
-          '<p>Envie vídeos ou músicas pelo celular, conecte um pendrive ou coloque arquivos na pasta <b>Palco</b> do aparelho.</p>' +
-          '<div class="actions" style="justify-content:center;display:flex;gap:.7rem;flex-wrap:wrap">' +
-          '<button class="btn primary" data-f data-act="go" data-to="import">➕ Adicionar músicas</button><button class="btn" data-f data-act="rescan">🔄 Procurar de novo</button></div></div>';
+          '<button class="btn primary" data-f data-autofocus data-act="go" data-to="import">➕ Adicionar músicas</button>' +
+          '<button class="btn" data-f data-act="go" data-to="folders">📁 Pastas de músicas</button></div></div>';
       }
       if (q) {
         html += row('📋 Na fila', S.queue.map((it, i) => {
@@ -499,7 +500,7 @@
       el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>' +
         (libState.filter === 'folder' ? '📁 ' + esc(libState.folder) : 'Biblioteca') + '</h1><span class="grow"></span>' +
         '<button class="btn small" data-f data-act="libsort">Ordem: ' + sorts[libState.sort] + '</button>' +
-        '<button class="btn small" data-f data-act="go" data-to="folders">📁 Pastas e ocultas</button>' +
+        '<button class="btn small" data-f data-act="go" data-to="folders">📁 Pastas de músicas</button>' +
         (S.songs.some((s) => s.kind === 'music' && !s.lyr) ? '<button class="btn small" data-f data-act="autoAll">✨ Buscar letras de todas</button>' : '') +
         '</div><div class="chips" data-group="chips">' +
         filters.map((f) => '<button class="chip' + (libState.filter === f[0] ? ' on' : '') + '" data-f data-act="libfilter" data-v="' + f[0] + '">' + f[1] + '</button>').join('') +
@@ -515,41 +516,74 @@
   ACTIONS.libmore = () => { libState.limit += 90; rerender(); };
   ACTIONS.autoAll = () => autoLyricsAll();
 
-  // ---------------------------------------------------------------- pastas e ocultas
+  // ---------------------------------------------------------------- pastas de músicas
+  const SRC = { data: null };
+  async function loadSources() { try { SRC.data = await api.get('/api/sources'); } catch (e) { SRC.data = null; } return SRC.data; }
+  async function saveSources(d) {
+    const body = 'usb=' + (d.usb ? 1 : 0) + '\n' + d.folders.map((f) => f.path || f).join('\n') + '\n';
+    await fetch('/api/sources', { method: 'POST', body });
+    await loadSources();
+    await loadLibrary(true);
+  }
   screens.folders = {
-    render(el) {
-      const dirs = {};
-      (S.raw || []).forEach((r) => { const d = dirOf(r.path); dirs[d] = (dirs[d] || 0) + 1; });
-      const list = Object.keys(dirs).sort((a, b) => a.localeCompare(b));
-      const hiddenSongs = Object.keys(S.hidden.songs).filter((id) => (S.raw || []).some((r) => r.id === id));
-      const folderHidden = (d) => S.hidden.folders.some((f) => d === f || d.indexOf(f + '/') === 0);
-      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>📁 Pastas e ocultas</h1><span class="grow"></span>' +
-        '<button class="btn small" data-f data-act="rescan">🔄 Procurar de novo</button></div>' +
-        '<p class="muted" style="margin-top:-.6rem">Escolha quais pastas aparecem no Palco. Ocultar não apaga nada: os arquivos continuam onde estão.</p>' +
-        (hiddenSongs.length ? '<div class="panel" style="margin-bottom:1rem;display:flex;align-items:center;gap:1rem"><div style="flex:1"><b>' + hiddenSongs.length + (hiddenSongs.length === 1 ? ' música oculta' : ' músicas ocultas') + '</b><br><small class="muted">Tiradas da biblioteca uma a uma</small></div><button class="btn" data-f data-act="unhideSongs">Mostrar de novo</button></div>' : '') +
-        (list.length ? '<div class="results-list">' + list.map((d) => {
-          const hid = folderHidden(d);
-          const own = S.hidden.folders.indexOf(d) >= 0;
-          return '<div class="result" style="cursor:default' + (hid ? ';opacity:.55' : '') + '"><span style="font-size:1.6rem">' + (hid ? '🙈' : '📁') + '</span>' +
-            '<div class="info"><div class="t ellipsis">' + esc(d.split('/').pop() || d) + '</div><div class="a ellipsis">' + esc(d) + ' · ' + dirs[d] + (dirs[d] === 1 ? ' arquivo' : ' arquivos') + '</div></div>' +
-            '<div class="side">' + (hid && !own ? '<span class="pill">pasta acima oculta</span>' :
-              '<button class="btn small' + (hid ? '' : ' danger') + '" data-f data-act="toggleFolder" data-dir="' + esc(d) + '" data-hide="' + (hid ? '0' : '1') + '">' + (hid ? '👁 Mostrar' : '🙈 Ocultar') + '</button>') +
-            '</div></div>';
-        }).join('') + '</div>' : '<div class="empty"><div class="big-ic">📁</div><h3>Nenhuma pasta com músicas</h3></div>');
+    render(el, opts) {
+      const d = SRC.data;
+      if (!d || opts.refresh === undefined && !opts.keep) { if (!opts.loading) loadSources().then(() => { if (current === 'folders') screens.folders.render(el, { keep: true, loading: true }); setTimeout(() => Nav.focusFirst(el), 30); }); }
+      const counts = {};
+      (S.songs || []).forEach((so) => { counts[so.src] = (counts[so.src] || 0) + 1; });
+      const hid = hiddenCount();
+      const row1 = (ic, title, sub, right) => '<div class="result" style="cursor:default"><span style="font-size:1.6rem">' + ic + '</span><div class="info"><div class="t ellipsis">' + title + '</div><div class="a ellipsis">' + sub + '</div></div><div class="side">' + right + '</div></div>';
+      let html = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>📁 Pastas de músicas</h1><span class="grow"></span>' +
+        '<button class="btn primary" data-f data-autofocus data-act="addFolder">➕ Adicionar pasta</button></div>' +
+        '<p class="muted" style="margin-top:-.6rem">O Palco mostra só as músicas destas pastas. A biblioteca se atualiza sozinha quando um arquivo entra ou sai.</p>';
+      if (!d) { el.innerHTML = html + '<div class="empty"><h3>Carregando…</h3></div>'; return; }
+      html += '<div class="results-list">';
+      html += row1('🎤', 'Pasta do Palco', esc(d.palco) + ' · ' + mus(counts.palco || 0) + ' · aqui entram as músicas adicionadas pelo app e pelo celular', '<span class="pill ok">sempre</span>');
+      d.folders.forEach((f) => {
+        html += row1(f.ok ? '📁' : '⚠️', esc(f.path.split('/').pop() || f.path), esc(f.path) + (f.ok ? '' : ' · pasta não encontrada'),
+          '<button class="btn small danger" data-f data-act="rmFolder" data-dir="' + esc(f.path) + '">Remover da lista</button>');
+      });
+      html += row1('💾', 'Pendrives e cartões de memória', d.removable.length ? d.removable.map(esc).join(' · ') + ' · ' + mus(counts.usb || 0) : 'Nenhum conectado agora',
+        '<button class="btn small' + (d.usb ? ' on' : '') + '" data-f data-act="toggleUsb">' + (d.usb ? '✓ Ler automaticamente' : 'Não ler') + '</button>');
+      html += '</div>';
+      if (hid) html += '<div class="panel" style="margin-top:1rem;display:flex;align-items:center;gap:1rem"><div style="flex:1"><b>' + mus(hid) + (hid === 1 ? ' oculta' : ' ocultas') + '</b><br><small class="muted">De pendrives ou pastas adicionadas</small></div><button class="btn" data-f data-act="unhideSongs">Mostrar de novo</button></div>';
+      el.innerHTML = html;
     }
   };
-  ACTIONS.toggleFolder = (el) => {
-    const hide = el.dataset.hide === '1';
-    const dir = el.dataset.dir;
-    const up = S.info.uploadDir || '';
-    const apply = () => { setFolderHidden(dir, hide); toast(hide ? '🙈 Pasta oculta' : '👁 Pasta de volta na biblioteca'); rerender(); };
-    if (hide && up && (up === dir || up.indexOf(dir + '/') === 0)) {
-      confirmModal('Ocultar esta pasta?', 'É nela que ficam as músicas que você adiciona pelo app e pelo celular (' + up + '). As músicas novas também vão ficar ocultas.', 'Ocultar mesmo assim', apply);
-      return;
-    }
-    apply();
+  ACTIONS.rmFolder = async (el) => {
+    const d = SRC.data;
+    await saveSources({ usb: d.usb, folders: d.folders.filter((f) => f.path !== el.dataset.dir) });
+    toast('Pasta removida da lista. Os arquivos continuam no computador.');
+    rerender();
   };
+  ACTIONS.toggleUsb = async () => { const d = SRC.data; await saveSources({ usb: !d.usb, folders: d.folders }); rerender(); };
   ACTIONS.unhideSongs = () => { S.hidden.songs = {}; saveHidden(); rebuildSongs(); toast('👁 Músicas de volta na biblioteca'); rerender(); };
+  ACTIONS.addFolder = () => folderPicker('');
+
+  // seletor de pastas (funciona com mouse, toque e controle remoto)
+  async function folderPicker(path) {
+    let info;
+    try { info = await api.get('/api/fs?path=' + encodeURIComponent(path || '')); } catch (e) { toast('Não foi possível abrir a pasta'); return; }
+    closeModal($('#modals .folder-picker'));
+    const m = openModal('<h2>➕ Adicionar pasta</h2><p class="sub" style="word-break:break-all">' + (info.path ? esc(info.path) + (info.media ? ' · <b>' + mus(info.media) + ' aqui</b>' : '') : 'Escolha por onde começar') + '</p>' +
+      '<div class="results-list scroll-y" style="max-height:50vh;overflow-y:auto">' +
+      (info.parent ? '<button class="result" data-f data-go="' + esc(info.parent) + '"><span style="font-size:1.4rem">⬆️</span><div class="info"><div class="t">Voltar</div></div></button>' : (info.path ? '<button class="result" data-f data-go=""><span style="font-size:1.4rem">⬆️</span><div class="info"><div class="t">Início</div></div></button>' : '')) +
+      info.dirs.map((d) => '<button class="result" data-f data-go="' + esc(d.path) + '"><span style="font-size:1.4rem">📁</span><div class="info"><div class="t ellipsis">' + esc(d.name) + '</div></div></button>').join('') +
+      (!info.dirs.length && info.path ? '<p class="muted">Sem subpastas.</p>' : '') + '</div>' +
+      '<div class="actions">' + (info.path ? '<button class="btn primary" data-f data-autofocus data-r="use">✅ Usar esta pasta</button>' : '') + '<button class="btn" data-f data-r="no">Cancelar</button></div>');
+    m.classList.add('folder-picker');
+    $$('[data-go]', m).forEach((b) => b.onclick = () => folderPicker(b.dataset.go));
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+    const use = $('[data-r="use"]', m);
+    if (use) use.onclick = async () => {
+      closeModal(m);
+      const d = SRC.data || await loadSources();
+      if (info.path === d.palco || d.folders.some((f) => f.path === info.path)) { toast('Essa pasta já está na lista'); return; }
+      await saveSources({ usb: d.usb, folders: d.folders.concat([{ path: info.path }]) });
+      toast('📁 Pasta adicionada · ' + mus(S.songs.length) + ' na biblioteca');
+      rerender();
+    };
+  }
 
   // ---------------------------------------------------------------- fila
   screens.queue = {
@@ -711,7 +745,8 @@
         '<div class="panel"><h3>📱 Pelo celular <span class="pill ok">recomendado</span></h3><p>Abra o controle pelo QR Code e vá em <b>Enviar</b>. Funciona com vídeos e músicas do celular.</p>' +
         (url ? '<div class="qr" style="width:9rem;height:9rem">' + qrImg(url + '#enviar') + '</div>' : '<p class="gold">Conecte o aparelho ao Wi-Fi.</p>') + '</div>' +
         (canPick ? '<div class="panel"><h3>📂 Deste aparelho</h3><p>Escolha vídeos ou músicas guardados aqui. Eles são copiados para a pasta do Palco.</p><button class="btn primary" data-f data-autofocus data-act="pick">Escolher arquivos</button></div>' : '') +
-        '<div class="panel"><h3>💾 Pendrive ou cartão</h3><p>Coloque os arquivos em qualquer pasta (o nome da pasta vira categoria) e conecte. Ex.: <b>Sertanejo/Artista - Música.mp4</b></p><button class="btn" data-f data-act="rescan">🔄 Procurar músicas</button></div>' +
+        '<div class="panel"><h3>📁 Pasta do Palco</h3><p>Copie vídeos e músicas para <b style="word-break:break-all">' + esc(S.info.uploadDir || 'a pasta Palco') + '</b>. Eles aparecem sozinhos em alguns segundos. Subpastas viram categorias (ex.: <b>Sertanejo/Artista - Música.mp4</b>).</p></div>' +
+        '<div class="panel"><h3>💾 Outras pastas e pendrives</h3><p>Já tem uma pasta de karaokê ou um pendrive? Adicione à biblioteca sem copiar nada.</p><button class="btn" data-f data-act="go" data-to="folders">📁 Pastas de músicas</button></div>' +
         '<div class="panel"><h3>✨ Virar karaokê</h3><p>Vídeos e músicas normais viram karaokê: a voz é removida na hora e a letra aparece sincronizada (busca automática pela internet). ' +
         (pending ? '<b>' + mus(pending) + '</b> ainda sem letra.' : 'Todas as músicas já têm letra ou são karaokê.') + '</p>' +
         (pending ? '<button class="btn primary" data-f data-act="autoAll">Buscar letras agora</button>' : '') + '</div>' +
@@ -782,8 +817,7 @@
       (s.kind === 'music' ? '<button class="btn" data-f data-r="wizard">✨ ' + (s.lyr ? 'Letra e sincronia' : 'Transformar em karaokê') + '</button>' : '<button class="btn" data-f data-r="wizard">📝 Letra na tela</button>') +
       '<button class="btn" data-f data-r="kind">' + (s.kind === 'karaoke' ? '🔁 É uma música normal' : '🔁 Já é karaokê') + '</button>' +
       '<button class="btn" data-f data-r="edit">✏️ Editar informações</button>' +
-      '<button class="btn" data-f data-r="hide">🙈 Tirar da biblioteca</button>' +
-      (inUploadDir(s) ? '<button class="btn danger" data-f data-r="del">🗑 Apagar arquivo</button>' : '') +
+      (s.src === 'palco' ? '<button class="btn danger" data-f data-r="del">🗑 Remover música</button>' : '<button class="btn" data-f data-r="hide">🙈 Ocultar música</button>') +
       '</div>');
     $('[data-r="now"]', m).onclick = () => { closeModal(m); chooseSinger(s, true); };
     $('[data-r="queue"]', m).onclick = () => { closeModal(m); chooseSinger(s, false); };
@@ -797,23 +831,24 @@
       rerender();
     };
     $('[data-r="edit"]', m).onclick = () => { closeModal(m); editInfo(s); };
-    $('[data-r="hide"]', m).onclick = () => {
+    const hideBtn = $('[data-r="hide"]', m);
+    if (hideBtn) hideBtn.onclick = () => {
       closeModal(m); hideSong(s);
-      toast('🙈 “' + s.title + '” saiu da biblioteca. O arquivo continua no lugar. Para voltar: Biblioteca → Pastas e ocultas.', 5000);
+      toast('🙈 Música oculta. Para voltar: Pastas de músicas.', 3500);
       rerender();
     };
     const delBtn = $('[data-r="del"]', m);
     if (delBtn) delBtn.onclick = () => {
       closeModal(m);
-      confirmModal('Apagar o arquivo?', s.file + ' será apagado da pasta do Palco. Não dá para desfazer.', 'Apagar', async () => {
+      confirmModal('Remover “' + s.title + '”?', 'O arquivo ' + s.file + ' será apagado da pasta do Palco.', 'Remover', async () => {
         try {
           const r = await fetch('/api/delete/' + encodeURIComponent(s.id), { method: 'POST' });
           if (!r.ok) throw new Error();
           S.queue = S.queue.filter((it) => it.songId !== s.id); queueChanged();
           await store.del('lrc_' + s.id);
           await loadLibrary(false);
-          toast('🗑 Arquivo apagado');
-        } catch (e) { toast('Não foi possível apagar o arquivo'); }
+          toast('🗑 Música removida');
+        } catch (e) { toast('Não foi possível remover a música'); }
         rerender();
       });
     };
@@ -1135,7 +1170,7 @@
     const box = $('#pButtons');
     const focusedAct = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.pc : null;
     box.innerHTML =
-      '<button class="btn" data-f data-pc="pause"><span class="ic">' + (video.paused ? '▶' : '⏸') + '</span><span class="tx">' + (video.paused ? 'Tocar' : 'Pausar') + '</span></button>' +
+      '<button class="btn" data-f data-autofocus data-pc="pause"><span class="ic">' + (video.paused ? '▶' : '⏸') + '</span><span class="tx">' + (video.paused ? 'Tocar' : 'Pausar') + '</span></button>' +
       '<button class="btn" data-f data-pc="restart"><span class="ic">↺</span><span class="tx">Início</span></button>' +
       '<button class="btn" data-f data-pc="next"><span class="ic">⏭</span><span class="tx">Próxima' + (S.queue.length ? ' (' + S.queue.length + ')' : '') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="vocal-">−</button><span class="lbl">🎙 Voz <b>' + Math.round(engine.vocal * 100) + '%</b></span><button class="btn" data-f data-pc="vocal+">+</button></span>' +
@@ -1208,7 +1243,7 @@
     renderControls();
     clearTimeout(controlsTimer);
     controlsTimer = setTimeout(hideControls, 6000);
-    if (!P.el.contains(document.activeElement) || !document.activeElement.dataset.pc) Nav.focus($('[data-pc="pause"]'), { scroll: false });
+    if (!$('#pButtons').contains(document.activeElement)) Nav.focus($('#pButtons [data-pc="pause"]'), { scroll: false });
   }
   function hideControls() {
     P.el.classList.remove('controls-on');
@@ -1221,8 +1256,12 @@
     idleTimer = setTimeout(() => P.el.classList.add('idle'), 6000);
   }
   $$('.p-top [data-pc]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); playerCmd(b.dataset.pc); }));
-  let lastMove = 0;
-  P.el.addEventListener('mousemove', () => {
+  let lastMove = 0, lastXY = '';
+  P.el.addEventListener('mousemove', (e) => {
+    if (IS_TV) return;
+    const xy = e.screenX + ',' + e.screenY;
+    if (xy === lastXY) return; // movimento simulado pelo navegador quando a tela muda
+    lastXY = xy;
     const t = Date.now();
     if (t - lastMove < 400) return;
     lastMove = t;
@@ -1867,7 +1906,9 @@
       store.load('settings', {}), store.load('profiles', []), store.load('meta', {}),
       store.load('ranking', []), store.load('history', []), store.load('queue', []), store.load('hidden', null)
     ]);
-    if (hidden && hidden.songs && hidden.folders) S.hidden = hidden;
+    // versões antigas ocultavam pastas inteiras; agora a biblioteca é só das pastas escolhidas
+    if (hidden && hidden.songs) S.hidden = { songs: hidden.songs, folders: [] };
+    if (hidden && hidden.folders && hidden.folders.length) { S.hidden.songs = {}; saveHidden(); }
     S.settings = Object.assign({}, DEFAULTS, settings);
     S.profiles = profiles; S.meta = meta; S.ranking = ranking; S.history = history; S.queue = queue;
     await Promise.all([loadInfo(), loadLibrary(false)]);
@@ -1875,6 +1916,7 @@
     show('home');
     pollEvents();
     setInterval(loadInfo, 30000);
+    setInterval(autoRefreshLibrary, 15000);
     if (S.settings.useMic && !IS_TV) enableMic().then((ok) => { if (!ok) { S.settings.useMic = false; saveSettings(); } });
   }
   if (params.get('debug')) window.__palco = { S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };

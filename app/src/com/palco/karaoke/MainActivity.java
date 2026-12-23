@@ -134,8 +134,12 @@ public class MainActivity extends Activity {
                 return d;
             }
 
-            public List<File> scanRoots() {
-                return storageRoots();
+            public List<File> removableRoots() {
+                return storageRoots(false);
+            }
+
+            public List<File> browseRoots() {
+                return storageRoots(true);
             }
 
             public void log(String msg) {
@@ -149,10 +153,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private List<File> storageRoots() {
+    /** Pendrives e cartões de memória; com includeInternal, também o armazenamento interno. */
+    private List<File> storageRoots(boolean includeInternal) {
         Set<String> paths = new LinkedHashSet<String>();
         File ext = Environment.getExternalStorageDirectory();
-        if (ext != null) paths.add(ext.getAbsolutePath());
+        String internal = ext == null ? "" : ext.getAbsolutePath();
+        if (includeInternal && ext != null) paths.add(internal);
         File storage = new File("/storage");
         File[] kids = storage.listFiles();
         if (kids != null) {
@@ -171,7 +177,7 @@ public class MainActivity extends Activity {
                     int i = p.indexOf("/Android/");
                     if (i > 0) {
                         File root = new File(p.substring(0, i));
-                        if (root.canRead()) paths.add(root.getAbsolutePath());
+                        if (root.canRead() && !root.getAbsolutePath().equals(internal)) paths.add(root.getAbsolutePath());
                     }
                 }
             }
