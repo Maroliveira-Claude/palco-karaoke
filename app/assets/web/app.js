@@ -94,7 +94,7 @@
     scoreMode: 'surpresa',     // surpresa | plateia | off  (quando não há microfone)
     useMic: false,
     autoLyrics: true,
-    vocalDefault: 0.1,
+    vocalDefault: 0,
     introSecs: 8,
     autoNext: true,
     lyricsDelay: 0
@@ -869,7 +869,7 @@
     p = p || GUEST;
     S.lastSinger = p.id;
     const item = { qid: rid(), songId: s.id, pid: p.id, singer: { name: p.name, emoji: p.emoji, color: p.color }, from: opts.from || null, cid: opts.cid || null, added: Date.now() };
-    if (s.kind === 'music' && !s.lyr && S.settings.autoLyrics) autoLyrics(s, { silent: false });
+    if (s.kind === 'music' && !s.lyr && S.settings.autoLyrics) autoLyrics(s, { silent: false, force: true });
     if (opts.now) { startItem(item); return; }
     S.queue.push(item);
     S.queue = fairOrder(S.queue);
@@ -925,7 +925,7 @@
     const p = profileOf(item);
     S.perf = { id: rid(), item, votes: {}, reactions: {}, start: Date.now() };
     const m = S.meta[s.id] || {};
-    P.monoWarned = false; P.nextShown = false; P.failed = false;
+    P.monoWarned = false; P.mono = false; P.nextShown = false; P.failed = false;
     engine.resetMono();
     if (scorer) scorer.reset();
 
@@ -959,6 +959,7 @@
           lyricsData = d;
           lyricsView.set(d);
           P.el.classList.add('lyrics-on');
+          updateStatus();
         }
       });
     }
@@ -977,7 +978,7 @@
     video.src = '/media/' + encodeURIComponent(s.id);
     video.currentTime = 0;
     try { await video.play(); } catch (e) { if (e && e.name !== 'AbortError') console.warn(e); }
-    if (s.kind === 'music' && !s.lyr) toast('Sem letra para esta música. Use “Transformar em karaokê” para adicionar.', 4500);
+    if (s.kind === 'music' && !s.lyr) toast(autoBusy.has(s.id) ? '🔎 Procurando a letra na internet…' : 'Sem letra para esta música. Use 📝 Buscar letra, no topo.', 4500);
 
     // histórico
     setMeta(s.id, { plays: (m.plays || 0) + 1, last: Date.now() });
@@ -1026,9 +1027,9 @@
         }
       }
       // checa áudio mono (remoção de voz impossível)
-      if (!P.monoWarned && engine.vocal < 1 && engine.channel === 'stereo' && t > 3 && t < 25) {
+      if (!P.monoWarned && engine.vocal < 1 && engine.channel === 'stereo' && t > 1 && t < 25) {
         const mono = engine.sampleMono();
-        if (mono === true) { P.monoWarned = true; toast('⚠️ Este arquivo é mono: não dá para remover a voz dele', 5000); }
+        if (mono === true) { P.monoWarned = true; P.mono = true; updateStatus(); toast('⚠️ Este arquivo é mono: não dá para remover a voz dele. Procure outra versão da música (ex.: áudio oficial em estéreo).', 7000); }
         else if (mono === false) P.monoWarned = true;
       }
     }
@@ -1071,6 +1072,26 @@
   video.addEventListener('play', () => { renderControls(); publishState(); engine.resume(); });
 
   // ---------------- controles
+  // situação do áudio e da letra, no topo do player
+  function updateStatus() {
+    const s = S.now && S.byId.get(S.now.songId);
+    const box = $('#pStatus');
+    if (!s || !box) return;
+    const chips = [];
+    const wantLyrics = !(s.kind === 'karaoke' && s.type === 'video');
+    if (s.kind === 'karaoke') chips.push(['', '🎤 Karaokê: voz original mantida']);
+    else if (P.mono) chips.push(['warn', '⚠️ Áudio mono: a voz não sai']);
+    else if (engine.channel !== 'stereo') chips.push(['', '🎧 ' + (engine.channel === 'left' ? 'Só canal esquerdo' : 'Só canal direito')]);
+    else if (!engine.ready) chips.push(['warn', '⚠️ Remoção de voz indisponível']);
+    else if (engine.vocal === 0) chips.push(['ok', '🎙 Voz original removida']);
+    else if (engine.vocal >= 1) chips.push(['warn', '🎙 Voz original ligada']);
+    else chips.push(['ok', '🎙 Voz original ' + Math.round(engine.vocal * 100) + '%']);
+    if (wantLyrics) chips.push(lyricsData ? ['ok', '📝 Letra sincronizada'] : autoBusy.has(s.id) ? ['', '📝 Procurando letra…'] : ['warn', '📝 Sem letra']);
+    box.innerHTML = chips.map((c) => '<span class="' + c[0] + '">' + esc(c[1]) + '</span>').join('');
+    const fl = $('#pFindLyr');
+    if (fl) fl.classList.toggle('hidden', !wantLyrics || !!lyricsData);
+  }
+
   function renderControls() {
     const s = S.now && S.byId.get(S.now.songId);
     if (!s) return;
@@ -1090,6 +1111,7 @@
       '<button class="btn" data-f data-pc="stop"><span class="ic">✕</span><span class="tx">Sair</span></button>';
     $$('[data-pc]', box).forEach((b) => b.onclick = () => playerCmd(b.dataset.pc));
     if (focusedAct) { const f = $('[data-pc="' + focusedAct + '"]', box); if (f) Nav.focus(f, { scroll: false }); }
+    updateStatus();
   }
 
   function playerCmd(cmd) {
@@ -1102,6 +1124,13 @@
       case 'restart': video.currentTime = 0; video.play(); if (scorer) scorer.reset(); toast('↺ Do começo'); break;
       case 'next': finishPerformance(false); return;
       case 'stop': stopPlayer(); return;
+      case 'findlyrics': {
+        video.pause(); video.removeAttribute('src'); video.load();
+        S.now = null; S.perf = null; lyricsView.set(null); hideControls();
+        stack.length = 0; current = 'home';
+        show('wizard', { id: s.id });
+        return;
+      }
       case 'vocal-': case 'vocal+': {
         const steps = [0, 0.1, 0.2, 0.35, 0.5, 0.75, 1];
         let i = steps.findIndex((x) => x >= engine.vocal - 0.001);
@@ -1157,6 +1186,17 @@
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => P.el.classList.add('idle'), 6000);
   }
+  $$('.p-top [data-pc]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); playerCmd(b.dataset.pc); }));
+  let lastMove = 0;
+  P.el.addEventListener('mousemove', () => {
+    const t = Date.now();
+    if (t - lastMove < 400) return;
+    lastMove = t;
+    wake();
+    if (!P.el.classList.contains('controls-on')) { P.el.classList.add('controls-on'); renderControls(); }
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(hideControls, 4000);
+  });
   P.el.addEventListener('click', (e) => {
     if (e.target.closest('[data-pc]')) return;
     if (P.el.classList.contains('controls-on')) hideControls(); else showControls();
@@ -1600,17 +1640,26 @@
     const m = S.meta[s.id] || {};
     if (!opts.force && m.lyrTried && Date.now() - m.lyrTried < 3 * 86400000) return false;
     autoBusy.add(s.id);
+    updateStatus();
     try {
       await probeDuration(s);
       const fresh = S.byId.get(s.id);
       const list = await lyricsSearch(fresh, fresh.title, fresh.artist);
-      const best = list.find((r) => r.syncedLyrics && (!fresh.dur || !r.duration || Math.abs(fresh.dur - r.duration) <= 5));
+      const diff = (r) => (fresh.dur && r.duration ? Math.abs(fresh.dur - r.duration) : 0);
+      let best = list.find((r) => r.syncedLyrics && diff(r) <= 5);
+      let approx = false;
+      if (!best) {
+        // versão um pouco diferente (início/fim mais longo): usa a mais próxima e avisa
+        best = list.filter((r) => r.syncedLyrics && diff(r) <= 20).sort((a, b) => diff(a) - diff(b))[0];
+        approx = !!best;
+      }
       if (best) {
         await saveLyrics(fresh, best.syncedLyrics);
-        if (!opts.silent) toast('✨ Letra encontrada: ' + fresh.title);
+        if (approx) toast('✨ Letra encontrada para ' + fresh.title + '. A gravação é um pouco diferente: se a letra adiantar ou atrasar, ajuste em 📝 Letra − / + no player.', 7000);
+        else if (!opts.silent) toast('✨ Letra encontrada: ' + fresh.title);
         if (S.now && S.now.songId === s.id && !lyricsData) {
           const d = Lyrics.parseLRC(best.syncedLyrics);
-          lyricsData = d; lyricsView.set(d); P.el.classList.add('lyrics-on'); renderControls();
+          lyricsData = d; lyricsView.set(d); P.el.classList.add('lyrics-on'); renderControls(); updateStatus();
         }
         return true;
       }
@@ -1620,6 +1669,7 @@
       return false;
     } finally {
       autoBusy.delete(s.id);
+      updateStatus();
     }
   }
 

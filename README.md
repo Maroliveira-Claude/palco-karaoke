@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.0.3.tar.gz`](dist/palco-karaoke-linux-1.0.3.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.0.4.tar.gz`](dist/palco-karaoke-linux-1.0.4.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.0.3.tar.gz
-cd palco-karaoke-linux-1.0.3
+tar xzf palco-karaoke-linux-1.0.4.tar.gz
+cd palco-karaoke-linux-1.0.4
 ./instalar.sh
 ```
 

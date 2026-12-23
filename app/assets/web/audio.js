@@ -154,7 +154,7 @@
       for (let i = 0; i < a.length; i++) { sum += (a[i] + b[i]) * (a[i] + b[i]); diff += (a[i] - b[i]) * (a[i] - b[i]); }
       if (sum < 1e-4) return null;
       this.monoChecks.push(diff / sum);
-      if (this.monoChecks.length < 12) return null;
+      if (this.monoChecks.length < 8) return null;
       const avg = this.monoChecks.reduce((x, y) => x + y, 0) / this.monoChecks.length;
       return avg < 0.002;
     }
