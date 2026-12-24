@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.5.0.tar.gz`](dist/palco-karaoke-linux-1.5.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.6.0.tar.gz`](dist/palco-karaoke-linux-1.6.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.5.0.tar.gz
-cd palco-karaoke-linux-1.5.0
+tar xzf palco-karaoke-linux-1.6.0.tar.gz
+cd palco-karaoke-linux-1.6.0
 ./instalar.sh
 ```
 
@@ -90,6 +90,13 @@ Como o KaraFun e outros apps do mercado, o Palco mostra só as músicas das past
 - Arquivos **mono** não permitem remover a voz (o app avisa).
 - Reverb e backing vocals espalhados podem sobrar baixinho.
 
+## Jeito recomendado: só o áudio do karaokê
+
+1. Baixe o karaokê do YouTube **só como áudio** (no ClipGrab, formato **MP3**), por exemplo `LS Jack - Carla (Karaokê).mp3`, na pasta do Palco.
+2. Pronto: o Palco busca a letra sincronizada, analisa o som uma vez, acerta sozinho onde a música começa **e a velocidade** (karaokês um pouco mais rápidos ou lentos que a gravação original) e toca com o Fundo do Palco.
+
+Arquivos só de áudio sempre usam o Fundo do Palco.
+
 ## Fundo do Palco (sem logos e propagandas dos canais)
 
 Em **Ajustes → Fundo durante a música → Fundo do Palco** (ou no botão **🖼** do player, por música), o Palco usa só o som do vídeo e desenha:
@@ -98,7 +105,7 @@ Em **Ajustes → Fundo durante a música → Fundo do Palco** (ou no botão **�
 
 **Minhas fotos**: coloque fotos (JPG/PNG) ou vídeos curtos (MP4) na pasta `Fundos` dentro da pasta do Palco, ou envie pelo celular (aba **Enviar → Enviar fundos**).
 
-**Tempo da letra automático**: quando a letra é encontrada, o Palco analisa o som do arquivo uma vez (sem tocar), descobre onde a música realmente começa (pulando vinhetas e cenas iniciais) e acerta a letra sozinho. O botão **🤖 Auto** refaz o cálculo.
+**Tempo da letra automático**: quando a letra é encontrada, o Palco analisa o som do arquivo uma vez (sem tocar), descobre onde a música realmente começa (pulando vinhetas e cenas iniciais) e se ela é um pouco mais rápida ou lenta que a gravação da letra, e acerta sozinho. O botão **🤖 Auto** refaz o cálculo.
 
 **Se ainda ficar fora do tempo**: no player, toque em **🎯 Acertar** e aperte **OK** (ou clique, ou **✋ Agora!** no celular) quando o cantor deveria começar a primeira frase. O ajuste fica salvo para a música. **📝 Letra −/+** faz o ajuste fino.
 

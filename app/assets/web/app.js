@@ -202,7 +202,7 @@
   }
 
   // ajustes de reprodução valem para um arquivo; se o arquivo com o mesmo nome mudou, começam do zero
-  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'dur', 'lyrTried', 'trimStart', 'trimEnd', 'lyrManual', 'alignDone'];
+  const PER_FILE = ['vocal', 'channel', 'semitones', 'lyrDelay', 'lyrScale', 'dur', 'lyrTried', 'trimStart', 'trimEnd', 'lyrManual', 'alignDone'];
   function checkFileChanges(list) {
     let changed = false;
     (list || []).forEach((r) => {
@@ -293,7 +293,7 @@
     }
   }
 
-  function needsLyrics(s) { return !s.lyr && (s.kind === 'music' || (s.kind === 'karaoke' && bgOn(s))); }
+  function needsLyrics(s) { return !s.lyr && wantsLyrics(s); }
   function kindPill(s) {
     if (s.kind === 'karaoke') return '<span class="pill kara">🎤 Karaokê' + (bgOn(s) ? (s.lyr ? ' · 📝' : ' · sem letra') : '') + '</span>';
     if (s.lyr) return '<span class="pill magic">✨ Vira karaokê</span>';
@@ -1168,7 +1168,7 @@
   }
 
   // ================================================================== Fundo do Palco
-  function bgOn(s) { const m = S.meta[s.id] || {}; return (m.bg || S.settings.bgMode) === 'palco'; }
+  function bgOn(s) { if (s.type === 'audio') return true; const m = S.meta[s.id] || {}; return (m.bg || S.settings.bgMode) === 'palco'; }
   function wantsLyrics(s) { return bgOn(s) || !(s.kind === 'karaoke' && s.type === 'video'); }
   function themeFor(s) {
     const t = S.settings.bgTheme;
@@ -1294,7 +1294,8 @@
     const s = S.now && S.byId.get(S.now.songId);
     const m = (s && S.meta[s.id]) || {};
     const delay = (m.lyrDelay != null ? m.lyrDelay : 0) + (S.settings.lyricsDelay || 0);
-    return video.currentTime - delay + (lyricsData ? lyricsData.offset : 0);
+    const k = m.lyrScale || 1; // karaokê um pouco mais rápido/lento que a gravação da letra
+    return (video.currentTime - delay) * k + (lyricsData ? lyricsData.offset : 0);
   }
 
   function loop(ts) {
@@ -1413,7 +1414,7 @@
       (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
       (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button><button class="btn" data-f data-pc="syncLyr" title="Aperte OK quando o cantor deveria começar a primeira frase">🎯 Acertar</button><button class="btn" data-f data-pc="lyrAuto" title="Calcular o tempo da letra sozinho">🤖 Auto</button></span>' : '') +
       '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
-      '<button class="btn" data-f data-pc="bg"><span class="ic">🖼</span><span class="tx">' + (bgOn(s) ? 'Vídeo original' : 'Fundo do Palco') + '</span></button>' +
+      (s.type === 'video' ? '<button class="btn" data-f data-pc="bg"><span class="ic">🖼</span><span class="tx">' + (bgOn(s) ? 'Vídeo original' : 'Fundo do Palco') + '</span></button>' : '') +
       '<span class="p-group"><button class="btn" data-f data-pc="trimStart" title="A música passa a começar neste ponto">✂️ Começar daqui</button><button class="btn" data-f data-pc="trimEnd" title="A música passa a terminar neste ponto">Terminar aqui</button>' +
       ((m.trimStart || m.trimEnd) ? '<button class="btn" data-f data-pc="trimClear" title="Tirar os cortes">✕</button>' : '') + '</span>' +
       '<button class="btn" data-f data-pc="stop"><span class="ic">✕</span><span class="tx">Sair</span></button>';
@@ -1502,7 +1503,8 @@
         const first = lyricsData.lines[0];
         const t = Math.max(0, video.currentTime - 0.15); // tempo de reação
         // lyricsTime() = tempo do vídeo − atraso − atraso geral + offset do LRC; queremos que dê first.t agora
-        const v = Math.round((t - first.t + (lyricsData.offset || 0) - (S.settings.lyricsDelay || 0)) * 10) / 10;
+        const k = m.lyrScale || 1;
+        const v = Math.round((t - (S.settings.lyricsDelay || 0) - (first.t - (lyricsData.offset || 0)) / k) * 10) / 10;
         setMeta(s.id, { lyrDelay: v, lyrManual: 1 });
         endLyricSync();
         toast('🎯 Letra acertada (' + (v > 0 ? 'mais tarde ' : v < 0 ? 'mais cedo ' : '') + Math.abs(v).toFixed(1) + 's). Fica salvo para esta música.', 4500);
@@ -2113,21 +2115,29 @@
       if (S0 < -20 || S0 > 60) continue;
       for (const o of onsets) {
         const d = Math.abs(o - S0);
-        if (d <= 3 && (best == null || d < best.d)) best = { S: o, d };
+        if (d <= 3 && (best == null || d < best.d)) best = { S: o, d, E };
       }
     }
-    let S;
-    if (best) S = best.S;
+    let S, Eend;
+    if (best) { S = best.S; Eend = best.E; }
     else {
       // sem encaixe exato: usa o último fim e o início mais próximo (até 6 s)
       const E = (real[real.length - 1].b + 1) * step;
+      Eend = E;
       S = E - D;
       let near = null;
       for (const o of onsets) if (Math.abs(o - S) <= 6 && (near == null || Math.abs(o - S) < Math.abs(near - S))) near = o;
       if (near != null) S = near;
     }
     if (!isFinite(S) || S < -20 || S > 60) return null;
-    return Math.round(S * 10) / 10;
+    // velocidade: se a música dura claramente mais ou menos que a gravação da letra (1,2% a 6%), compensa
+    let k = 1;
+    const L = Eend - S;
+    if (L > 20) {
+      const r = D / L;
+      if (Math.abs(1 - r) >= 0.012 && Math.abs(1 - r) <= 0.06) k = Math.round(r * 10000) / 10000;
+    }
+    return { S: Math.round(S * 10) / 10, k };
   }
 
   async function lyricsSourceDuration(so, txt) {
@@ -2157,12 +2167,11 @@
       const D = await lyricsSourceDuration(so, txt);
       if (!D) return false;
       const env = await audioEnvelope(so);
-      if (Math.abs(env.dur - D) < 1.5 && !(m.trimEnd)) { setMeta(so.id, { alignDone: 1, lyrDelay: 0 }); return true; }
-      const start = estimateStart(env, D, m.trimEnd);
-      if (start == null) { setMeta(so.id, { alignDone: 1 }); return false; }
-      const lrcOff = Lyrics.parseLRC(txt).offset || 0;
-      const v = Math.round((start + lrcOff - (S.settings.lyricsDelay || 0)) * 10) / 10;
-      setMeta(so.id, { lyrDelay: v, alignDone: 1, lyrManual: null });
+      if (Math.abs(env.dur - D) < 1.5 && !(m.trimEnd)) { setMeta(so.id, { alignDone: 1, lyrDelay: 0, lyrScale: null }); return true; }
+      const est = estimateStart(env, D, m.trimEnd);
+      if (est == null) { setMeta(so.id, { alignDone: 1 }); return false; }
+      const v = Math.round((est.S - (S.settings.lyricsDelay || 0)) * 10) / 10;
+      setMeta(so.id, { lyrDelay: v, lyrScale: est.k !== 1 ? est.k : null, alignDone: 1, lyrManual: null });
       if (S.now && S.now.songId === so.id) { renderControls(); statusToast('🎯 Letra acertada automaticamente (' + (v >= 0 ? '+' : '') + v.toFixed(1) + 's)', 3500, false); }
       return true;
     } catch (e) {
