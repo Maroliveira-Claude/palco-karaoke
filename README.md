@@ -3,7 +3,7 @@
 App de karaokê para Fire TV Stick, Android TV / Smart TV Android, celular e tablet Android (Android 5 ou mais novo), e também para computador com **Linux** (Arch e derivados, ou qualquer distribuição com Java).
 
 - Android / Fire TV: [`PalcoKaraoke.apk`](PalcoKaraoke.apk)
-- Linux: [`dist/palco-karaoke-linux-1.6.0.tar.gz`](dist/palco-karaoke-linux-1.6.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
+- Linux: [`dist/palco-karaoke-linux-1.7.0.tar.gz`](dist/palco-karaoke-linux-1.7.0.tar.gz) + [`dist/PKGBUILD`](dist/PKGBUILD)
 
 | Início | Cantando | Nota | Celular |
 |---|---|---|---|
@@ -42,8 +42,8 @@ makepkg -si
 **Opção 2: só para o seu usuário (sem senha de administrador)**:
 
 ```bash
-tar xzf palco-karaoke-linux-1.6.0.tar.gz
-cd palco-karaoke-linux-1.6.0
+tar xzf palco-karaoke-linux-1.7.0.tar.gz
+cd palco-karaoke-linux-1.7.0
 ./instalar.sh
 ```
 
@@ -96,6 +96,18 @@ Como o KaraFun e outros apps do mercado, o Palco mostra só as músicas das past
 2. Pronto: o Palco busca a letra sincronizada, analisa o som uma vez, acerta sozinho onde a música começa **e a velocidade** (karaokês um pouco mais rápidos ou lentos que a gravação original) e toca com o Fundo do Palco.
 
 Arquivos só de áudio sempre usam o Fundo do Palco.
+
+## Tudo automático
+
+Salvou uma música na pasta do Palco (com o app aberto ou fechado)? Sem clicar em nada, o Palco encontra o arquivo, busca a letra, acerta o tempo dela, gera a capa e corrige a ordem artista/música.
+
+## Recursos de festa
+
+- **⏩ Andamento**: no player, 🐢/🐇 deixa a música de 80% a 120% da velocidade sem mudar o tom (a letra acompanha).
+- **🎶 Playlists**: abra uma música → 🎶 Playlist. Na playlist: ▶ Pôr todas na fila, 🔀 Embaralhar, renomear, reordenar.
+- **🎵 Música de intervalo**: músicas na pasta `Intervalo` (dentro da pasta do Palco, ou celular → Enviar) tocam baixinho na chamada do próximo cantor e na tela da nota. Ajustes → Intervalo entre cantores.
+- **🔤 Aparência da letra**: Ajustes → tamanho (pequena a enorme), cor da letra cantada e posição (embaixo ou no meio).
+- **📺 Tela do público** (computador): botão no topo abre uma segunda janela só com a música e a letra. Arraste para a TV/projetor e dê dois cliques para tela cheia; você controla tudo no monitor do PC.
 
 ## Fundo do Palco (sem logos e propagandas dos canais)
 

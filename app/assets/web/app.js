@@ -11,6 +11,8 @@
   const params = new URLSearchParams(location.search);
   const IS_TV = params.get('device') === 'tv';
   const IS_DESKTOP = params.get('device') === 'desktop';
+  const IS_STAGE = params.get('device') === 'stage';   // segunda tela (tela do público)
+  const stageBC = ('BroadcastChannel' in window) ? new BroadcastChannel('palco-stage') : null;
   const NATIVE = window.PalcoNative || null;
   const rid = () => Math.random().toString(36).slice(2, 10);
 
@@ -95,6 +97,11 @@
     useMic: false,
     autoLyrics: true,
     vocalDefault: 0,
+    lyrSize: 'm',             // p | m | g | gg
+    lyrColor: 'ciano',        // cor do destaque da letra
+    lyrPos: 'baixo',          // baixo | meio
+    bgm: true,                // música de fundo nos intervalos (pasta Intervalo)
+    bgmVol: 0.35,
     bgMode: 'video',          // video | palco
     bgTheme: 'auto',          // auto | natal | neon | disco | luau | fotos
     statusMode: 'avisos',     // avisos | tudo | nada  (etiquetas e mensagens durante a música)
@@ -121,7 +128,8 @@
     lastSinger: 'guest',
     lastScore: null,
     libLoaded: false,
-    hidden: { songs: {}, folders: [] }
+    hidden: { songs: {}, folders: [] },
+    playlists: []
   };
 
   const saveSettings = () => store.save('settings', () => S.settings);
@@ -210,7 +218,8 @@
       if (!m) return;
       const sig = r.size + ':' + r.mtime;
       if (m.fsig === sig) return;
-      if (m.fsig || PER_FILE.some((k) => m[k] != null)) PER_FILE.forEach((k) => { delete m[k]; });
+      // só zera quando sabemos que o arquivo mudou (assinatura antiga diferente)
+      if (m.fsig) PER_FILE.forEach((k) => { delete m[k]; });
       m.fsig = sig;
       changed = true;
     });
@@ -256,6 +265,7 @@
 
   function setMeta(id, patch) {
     S.meta[id] = Object.assign({}, S.meta[id] || {}, patch);
+    if (!S.meta[id].fsig) { const r = (S.raw || []).find((x) => x.id === id); if (r) S.meta[id].fsig = r.size + ':' + r.mtime; }
     saveMeta();
     refreshSong(id);
   }
@@ -264,7 +274,7 @@
   const libSig = (list) => (list || []).map((r) => r.id + ':' + r.mtime).sort().join('|');
   let refreshing = false;
   async function autoRefreshLibrary() {
-    if (refreshing || ['home', 'library', 'search', 'folders', 'import', 'queue'].indexOf(current) < 0 || $('#modals .modal')) return;
+    if (refreshing || ['player', 'score', 'intro'].indexOf(current) >= 0 || (W && W.sync)) return;
     refreshing = true;
     try {
       const list = await api.get('/api/library?rescan=1');
@@ -273,9 +283,10 @@
         rebuildSongs(list);
         const fresh = S.songs.filter((so) => !before.has(so.id));
         if (fresh.length) toast('🎵 ' + (fresh.length === 1 ? 'Nova música: ' + fresh[0].title : mus(fresh.length) + ' novas'));
-        if (!$('#modals .modal')) rerender();
+        if (!$('#modals .modal') && ['home', 'library', 'search', 'folders', 'import', 'queue'].indexOf(current) >= 0) rerender();
         loadThumbs();
         checkOrderAll();
+        setTimeout(lyricsWorker, 1500);
         if (S.settings.autoLyrics) for (const so of fresh) if (needsLyrics(so)) autoLyrics(so, { silent: true, any: true });
       }
     } catch (e) { /* tenta de novo depois */ }
@@ -460,7 +471,7 @@
     return true;
   }
 
-  function goHome() { stack.length = 0; show('home', {}, true); }
+  function goHome() { BGM.stop(); stack.length = 0; show('home', {}, true); }
 
   function rerender() {
     if (!current || !screens[current] || !screens[current].render || current === 'player') return;
@@ -530,6 +541,7 @@
         '<button class="btn" data-f data-act="go" data-to="ranking"><span class="ic">🏆</span><span class="tx">Ranking</span></button>' +
         '<button class="btn" data-f data-act="go" data-to="profiles"><span class="ic">👥</span><span class="tx">Cantores</span></button>' +
         '<button class="btn" data-f data-act="go" data-to="import"><span class="ic">➕</span><span class="tx">Adicionar</span></button>' +
+        (IS_DESKTOP ? '<button class="btn" data-f data-act="openStage" title="Abre uma janela para a TV/projetor, com só a música e a letra"><span class="ic">📺</span><span class="tx">Tela do público</span></button>' : '') +
         '<button class="btn icon-only" data-f data-act="go" data-to="settings" title="Ajustes"><span class="ic">⚙️</span></button>' +
         '</div></div>';
 
@@ -565,6 +577,7 @@
         }).join(''), q, 'queue');
       }
       if (recentU.length) html += row('🕘 Cantadas recentemente', recentU.map((s) => songCard(s)).join(''), null, 'recent');
+      if (S.playlists.length) html += row('🎶 Playlists', S.playlists.map(playlistCard).join('') + '<button class="card more" data-f data-act="go" data-to="playlists"><div class="art">Todas →</div><div class="meta"><div class="t">' + S.playlists.length + ' playlist' + (S.playlists.length > 1 ? 's' : '') + '</div><div class="a">Ver e organizar</div></div></button>', S.playlists.length, 'plists');
       if (favs.length) html += row('❤️ Favoritas', favs.slice(0, 30).map((s) => songCard(s)).join(''), favs.length, 'favs');
       if (top.length) html += row('🔥 Mais cantadas', top.map((s) => songCard(s, s.plays + 'x')).join(''), null, 'top');
       if (added.length) html += row('🆕 Adicionadas recentemente', added.map((s) => songCard(s)).join(''), null, 'added');
@@ -594,6 +607,11 @@
       startHeroRotation();
       thumbWorker();
     }
+  };
+  ACTIONS.openStage = () => {
+    const w = window.open('/?device=stage', 'palcoStage', 'popup=yes,width=1280,height=720');
+    if (!w) { toast('O navegador bloqueou a janela. Permita pop-ups para o Palco.'); return; }
+    toast('📺 Arraste a janela para a TV e dê dois cliques nela para tela cheia', 6000);
   };
   ACTIONS.folder = (el) => show('library', { folder: el.dataset.folder });
   ACTIONS.artist = (el) => { searchState.q = el.dataset.artist; show('search'); };
@@ -706,6 +724,7 @@
       el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>' +
         (libState.filter === 'folder' ? '📁 ' + esc(libState.folder) : 'Biblioteca') + '</h1><span class="grow"></span>' +
         '<button class="btn small" data-f data-act="libsort">Ordem: ' + sorts[libState.sort] + '</button>' +
+        '<button class="btn small" data-f data-act="go" data-to="playlists">🎶 Playlists</button>' +
         '<button class="btn small" data-f data-act="go" data-to="folders">📁 Pastas de músicas</button>' +
         (S.songs.some(needsLyrics) ? '<button class="btn small" data-f data-act="autoAll">✨ Buscar letras de todas</button>' : '') +
         '</div><div class="chips" data-group="chips">' +
@@ -791,6 +810,76 @@
     };
   }
 
+  // ---------------------------------------------------------------- playlists
+  const savePlaylists = () => store.save('playlists', () => S.playlists);
+  function playlistCard(pl) {
+    const first = pl.songs.map((id) => S.byId.get(id)).find((so) => so && THUMB[so.id]);
+    const st = first ? bgUrl(THUMB[first.id]) : artStyle(pl.name);
+    return '<button class="card" data-f data-act="openPlaylist" data-id="' + pl.id + '"><div class="art' + (first ? ' thumb' : '') + '" style="' + st + '"><span class="ini">🎶</span><span class="badge"><span class="pill">' + pl.songs.length + ' músicas</span></span></div>' +
+      '<div class="meta"><div class="t ellipsis">' + esc(pl.name) + '</div><div class="a">Playlist</div></div></button>';
+  }
+  ACTIONS.openPlaylist = (el) => show('playlists', { id: el.dataset.id });
+  screens.playlists = {
+    render(el, opts) {
+      if (opts.id !== undefined) screens.playlists.cur = opts.id;
+      const pl = S.playlists.find((x) => x.id === screens.playlists.cur);
+      if (!pl) {
+        screens.playlists.cur = null;
+        el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>🎶 Playlists</h1><span class="grow"></span><button class="btn primary" data-f data-autofocus data-act="newPlaylist">➕ Nova playlist</button></div>' +
+          (S.playlists.length ? '<div class="grid">' + S.playlists.map(playlistCard).join('') + '</div>'
+            : '<div class="empty"><div class="big-ic">🎶</div><h3>Nenhuma playlist ainda</h3><p>Crie listas como “Festa de Natal” ou “Sertanejo” e ponha todas na fila de uma vez. Para adicionar, abra uma música e toque em 🎶 Playlist.</p></div>');
+        return;
+      }
+      const songs = pl.songs.map((id) => S.byId.get(id)).filter(Boolean);
+      el.innerHTML = '<div class="screen-head"><button class="btn icon-only" data-f data-act="back">←</button><h1>🎶 ' + esc(pl.name) + '</h1><span class="grow"></span>' +
+        (songs.length ? '<button class="btn primary" data-f data-autofocus data-act="queuePlaylist">▶ Pôr todas na fila</button><button class="btn" data-f data-act="shufflePlaylist">🔀 Embaralhar</button>' : '') +
+        '<button class="btn" data-f data-act="renamePlaylist">✏️ Renomear</button><button class="btn danger" data-f data-act="delPlaylist">🗑</button></div>' +
+        (songs.length ? '<div class="results-list">' + songs.map((so, i) => '<div class="result" style="cursor:default"><span class="dim" style="width:2rem;text-align:center;font-weight:900">' + (i + 1) + '</span>' +
+          '<div class="info"><div class="t ellipsis">' + esc(so.title) + '</div><div class="a ellipsis">' + esc(so.artist || '—') + '</div></div><div class="side">' +
+          (i > 0 ? '<button class="btn small" data-f data-act="plUp" data-i="' + i + '">▲</button>' : '') +
+          '<button class="btn small danger" data-f data-act="plDel" data-i="' + i + '">✕</button></div></div>').join('') + '</div>'
+          : '<div class="empty"><div class="big-ic">🎵</div><h3>Playlist vazia</h3><p>Abra uma música e toque em 🎶 Playlist para adicionar aqui.</p></div>');
+    }
+  };
+  const curPl = () => S.playlists.find((x) => x.id === screens.playlists.cur);
+  ACTIONS.newPlaylist = () => playlistNameModal('', (name) => { S.playlists.push({ id: 'pl' + rid(), name, songs: [] }); savePlaylists(); rerender(); });
+  ACTIONS.renamePlaylist = () => { const pl = curPl(); playlistNameModal(pl.name, (name) => { pl.name = name; savePlaylists(); rerender(); }); };
+  ACTIONS.delPlaylist = () => { const pl = curPl(); confirmModal('Excluir a playlist “' + pl.name + '”?', 'As músicas continuam na biblioteca.', 'Excluir', () => { S.playlists = S.playlists.filter((x) => x !== pl); savePlaylists(); screens.playlists.cur = null; rerender(); }); };
+  ACTIONS.plUp = (el) => { const pl = curPl(), i = +el.dataset.i; const [x] = pl.songs.splice(i, 1); pl.songs.splice(i - 1, 0, x); savePlaylists(); rerender(); };
+  ACTIONS.plDel = (el) => { const pl = curPl(); pl.songs.splice(+el.dataset.i, 1); savePlaylists(); rerender(); };
+  ACTIONS.shufflePlaylist = () => { const pl = curPl(); for (let i = pl.songs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pl.songs[i], pl.songs[j]] = [pl.songs[j], pl.songs[i]]; } savePlaylists(); rerender(); };
+  ACTIONS.queuePlaylist = () => {
+    const pl = curPl();
+    const songs = pl.songs.map((id) => S.byId.get(id)).filter(Boolean);
+    const addAll = (p) => { songs.forEach((so) => enqueue(so, p, { quiet: true })); toast('▶ ' + mus(songs.length) + ' de “' + pl.name + '” na fila'); };
+    if (!S.settings.askSinger) { addAll(profileById(S.lastSinger) || GUEST); return; }
+    const list = [GUEST].concat(S.profiles);
+    const m = openModal('<h2>Quem vai cantar a playlist?</h2><p class="sub">' + esc(pl.name) + ' · ' + mus(songs.length) + '</p><div class="singers">' +
+      list.map((p) => '<button class="singer" data-f data-pid="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + '</span></button>').join('') + '</div>');
+    $$('[data-pid]', m).forEach((b) => b.onclick = () => { closeModal(m); addAll(profileById(b.dataset.pid) || GUEST); });
+  };
+  function playlistNameModal(cur, done) {
+    const m = openModal('<h2>' + (cur ? 'Renomear playlist' : 'Nova playlist') + '</h2><div class="field"><label>Nome</label><input class="input" data-f data-autofocus id="plN" maxlength="40" value="' + esc(cur) + '" placeholder="Ex.: Festa de Natal"></div>' +
+      '<div class="actions"><button class="btn primary" data-f data-r="ok">Salvar</button><button class="btn" data-f data-r="no">Cancelar</button></div>');
+    $('[data-r="ok"]', m).onclick = () => { const v = $('#plN', m).value.trim(); if (!v) { toast('Digite um nome'); return; } closeModal(m); done(v); };
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+  }
+  function playlistPicker(so) {
+    const m = openModal('<h2>🎶 Adicionar à playlist</h2><p class="sub">' + esc(so.title) + '</p><div class="results-list">' +
+      S.playlists.map((pl) => '<button class="result" data-f data-pl="' + pl.id + '"><span style="font-size:1.4rem">' + (pl.songs.indexOf(so.id) >= 0 ? '✅' : '🎶') + '</span><div class="info"><div class="t">' + esc(pl.name) + '</div><div class="a">' + mus(pl.songs.length) + '</div></div></button>').join('') +
+      '<button class="result" data-f data-autofocus data-pl="__new"><span style="font-size:1.4rem">➕</span><div class="info"><div class="t">Nova playlist</div></div></button></div>' +
+      '<div class="actions"><button class="btn" data-f data-r="no">Fechar</button></div>');
+    $('[data-r="no"]', m).onclick = () => closeModal(m);
+    $$('[data-pl]', m).forEach((b) => b.onclick = () => {
+      closeModal(m);
+      if (b.dataset.pl === '__new') { playlistNameModal('', (name) => { S.playlists.push({ id: 'pl' + rid(), name, songs: [so.id] }); savePlaylists(); toast('🎶 “' + name + '” criada com ' + so.title); rerender(); }); return; }
+      const pl = S.playlists.find((x) => x.id === b.dataset.pl);
+      const i = pl.songs.indexOf(so.id);
+      if (i >= 0) { pl.songs.splice(i, 1); toast('Tirada de “' + pl.name + '”'); } else { pl.songs.push(so.id); toast('🎶 Adicionada a “' + pl.name + '”'); }
+      savePlaylists(); rerender();
+    });
+  }
+
   // ---------------------------------------------------------------- fila
   screens.queue = {
     render(el) {
@@ -873,11 +962,17 @@
   const SETTINGS_UI = [
     { section: 'Durante a música' },
     { k: 'vocalDefault', t: 'Voz guia nas músicas convertidas', d: 'Quanto da voz original continua tocando bem baixinho para ajudar', vals: [0, 0.1, 0.2, 0.35], fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'lyrSize', t: 'Tamanho da letra', vals: ['p', 'm', 'g', 'gg'], fmt: (v) => ({ p: 'Pequena', m: 'Média', g: 'Grande', gg: 'Enorme' }[v]) },
+    { k: 'lyrColor', t: 'Cor da letra cantada', vals: ['ciano', 'amarelo', 'rosa', 'verde', 'laranja'], fmt: (v) => ({ ciano: '🔵 Azul', amarelo: '🟡 Amarela', rosa: '🩷 Rosa', verde: '🟢 Verde', laranja: '🟠 Laranja' }[v]) },
+    { k: 'lyrPos', t: 'Posição da letra', vals: ['baixo', 'meio'], fmt: (v) => ({ baixo: 'Embaixo', meio: 'No meio da tela' }[v]) },
     { k: 'bgMode', t: 'Fundo durante a música', d: '“Fundo do Palco” usa só o som do vídeo e desenha o fundo, a letra e o nome do app, sem logos e propagandas dos canais. Dá para trocar por música no botão 🖼 do player', vals: ['video', 'palco'], fmt: (v) => ({ video: 'Vídeo original', palco: 'Fundo do Palco' }[v]) },
     { k: 'bgTheme', t: 'Tema do Fundo do Palco', d: () => 'Automático: Natal em dezembro e variado no resto do ano. “Minhas fotos”: fotos e vídeos da pasta ' + ((S.info.uploadDir || 'Palco') + '/Fundos') + ' (ou envie pelo celular, aba Enviar)', vals: ['auto', 'natal', 'neon', 'disco', 'luau', 'fotos'], fmt: (v) => v === 'auto' ? 'Automático' : PalcoBg.THEMES[v].ic + ' ' + PalcoBg.THEMES[v].name },
     { k: 'statusMode', t: 'Avisos na tela durante a música', d: 'O que os convidados veem sobre voz e letra. “Só problemas” mostra apenas o que precisa ser resolvido (áudio mono, sem letra)', vals: ['avisos', 'nada', 'tudo'], fmt: (v) => ({ avisos: 'Só problemas', nada: 'Nenhum', tudo: 'Tudo' }[v]) },
     { k: 'showQr', t: 'QR Codes na tela', d: 'Mostra os códigos para pedir música e reagir pelo celular', bool: true },
     { k: 'lyricsDelay', t: 'Atraso padrão da letra', d: 'Use se a TV/caixa de som tiver atraso de áudio (Bluetooth)', vals: [0, 0.15, 0.3, 0.5, -0.15], fmt: (v) => (v > 0 ? '+' : '') + v.toFixed(2) + 's' },
+    { section: 'Intervalo entre cantores' },
+    { k: 'bgm', t: 'Música de fundo nos intervalos', d: () => 'Toca baixinho enquanto chama o próximo cantor e na tela da nota. Músicas da pasta ' + ((S.info.uploadDir || 'Palco') + '/Intervalo') + ' (ou envie pelo celular, aba Enviar)', bool: true },
+    { k: 'bgmVol', t: 'Volume da música de intervalo', vals: [0.2, 0.35, 0.5, 0.7], fmt: (v) => Math.round(v * 100) + '%' },
     { section: 'Fila e cantores' },
     { k: 'askSinger', t: 'Perguntar quem vai cantar', d: 'Ao escolher uma música na TV', bool: true },
     { k: 'autoNext', t: 'Tocar a fila automaticamente', d: 'Chama o próximo cantor ao terminar', bool: true },
@@ -916,6 +1011,7 @@
       if (!ok) st.useMic = false;
     }
     if (it.k === 'useMic' && !st.useMic && scorer) scorer.stop();
+    applyLyricStyle();
     saveSettings();
     rerender();
   };
@@ -1028,6 +1124,7 @@
       '<button class="btn primary" data-f data-autofocus data-r="now">🎤 Cantar agora</button>' +
       '<button class="btn" data-f data-r="queue">➕ Adicionar à fila</button>' +
       '<button class="btn" data-f data-r="fav">' + (s.fav ? '💔 Tirar das favoritas' : '❤️ Favoritar') + '</button>' +
+      '<button class="btn" data-f data-r="plist">🎶 Playlist</button>' +
       (s.kind === 'music' ? '<button class="btn" data-f data-r="wizard">✨ ' + (s.lyr ? 'Letra e sincronia' : 'Transformar em karaokê') + '</button>' : '<button class="btn" data-f data-r="wizard">📝 Letra na tela</button>') +
       '<button class="btn" data-f data-r="kind">' + (s.kind === 'karaoke' ? '🔁 É uma música normal' : '🔁 Já é karaokê') + '</button>' +
       '<button class="btn" data-f data-r="edit">✏️ Editar informações</button>' +
@@ -1035,6 +1132,7 @@
       '</div>');
     $('[data-r="now"]', m).onclick = () => { closeModal(m); chooseSinger(s, true); };
     $('[data-r="queue"]', m).onclick = () => { closeModal(m); chooseSinger(s, false); };
+    $('[data-r="plist"]', m).onclick = () => { closeModal(m); playlistPicker(s); };
     $('[data-r="fav"]', m).onclick = () => { setMeta(s.id, { fav: !s.fav }); closeModal(m); toast(s.fav ? 'Removida das favoritas' : '❤️ Adicionada às favoritas'); rerender(); };
     $('[data-r="wizard"]', m).onclick = () => { closeModal(m); show('wizard', { id: s.id }); };
     $('[data-r="kind"]', m).onclick = () => {
@@ -1149,7 +1247,7 @@
     S.queue = fairOrder(S.queue);
     queueChanged();
     const pos = S.queue.indexOf(item) + 1;
-    toast('➕ ' + p.emoji + ' ' + p.name + ' — ' + s.title + ' (' + pos + 'º na fila)');
+    if (!opts.quiet) toast('➕ ' + p.emoji + ' ' + p.name + ' — ' + s.title + ' (' + pos + 'º na fila)');
     if (current !== 'player' && current !== 'intro' && current !== 'score') rerender();
   }
 
@@ -1165,6 +1263,59 @@
     queueChanged();
     if (!it) { if (fromUser) toast('A fila está vazia'); goHome(); return; }
     if (fromUser || !S.settings.introSecs) startItem(it); else showIntro(it);
+  }
+
+  // andamento: muda a velocidade sem mudar o tom; a letra acompanha porque segue o tempo da música
+  function setRate(v) {
+    video.preservesPitch = true; video.mozPreservesPitch = true; video.webkitPreservesPitch = true;
+    video.defaultPlaybackRate = v;
+    video.playbackRate = v;
+  }
+
+  // ================================================================== música de fundo nos intervalos
+  const BGM = {
+    el: null, list: null, timer: null, on: false,
+    async start() {
+      if (!S.settings.bgm || IS_STAGE) return;
+      if (!this.list) { try { this.list = (await api.get('/api/backgrounds?kind=intervalo')).items || []; } catch (e) { this.list = []; } }
+      if (!this.list.length || this.on) return;
+      if (!this.el) { this.el = new Audio(); this.el.addEventListener('ended', () => this.next()); }
+      this.on = true;
+      this.next();
+    },
+    next() {
+      if (!this.on || !this.list.length) return;
+      const it = this.list[Math.floor(Math.random() * this.list.length)];
+      this.el.src = it.url;
+      this.el.volume = 0;
+      this.el.play().catch(() => {});
+      this.fade(S.settings.bgmVol || 0.35);
+    },
+    fade(to, done) {
+      clearInterval(this.timer);
+      const el = this.el;
+      this.timer = setInterval(() => {
+        const v = el.volume + (to > el.volume ? 0.03 : -0.05);
+        if ((to > el.volume && v >= to) || (to <= el.volume && v <= to)) { el.volume = Math.max(0, Math.min(1, to)); clearInterval(this.timer); if (done) done(); }
+        else el.volume = Math.max(0, Math.min(1, v));
+      }, 80);
+    },
+    stop() {
+      if (!this.on || !this.el) return;
+      this.on = false;
+      this.fade(0, () => this.el.pause());
+    },
+    reset() { this.list = null; }
+  };
+
+  // ================================================================== aparência da letra
+  const LY_COLORS = { ciano: '#67e8f9', amarelo: '#fde047', rosa: '#f9a8d4', verde: '#86efac', laranja: '#fdba74' };
+  function applyLyricStyle() {
+    const st = S.settings;
+    const root = document.documentElement.style;
+    root.setProperty('--ly-scale', ({ p: 0.8, m: 1, g: 1.2, gg: 1.4 })[st.lyrSize] || 1);
+    root.setProperty('--ly-hi', LY_COLORS[st.lyrColor] || LY_COLORS.ciano);
+    document.body.classList.toggle('ly-meio', st.lyrPos === 'meio');
   }
 
   // ================================================================== Fundo do Palco
@@ -1207,6 +1358,7 @@
   }
 
   async function startItem(item) {
+    BGM.stop();
     const s = S.byId.get(item.songId);
     if (!s) { toast('Música não encontrada'); playNext(); return; }
     closeAllModals();
@@ -1267,6 +1419,7 @@
     }
     if (S.settings.useMic && !scorer) { await enableMic(); }
     video.src = '/media/' + encodeURIComponent(s.id);
+    setRate(m.rate || 1);
     video.currentTime = 0;
     try { await video.play(); } catch (e) { if (e && e.name !== 'AbortError') console.warn(e); }
     if (P.trimStart && video.currentTime < P.trimStart) video.currentTime = P.trimStart;
@@ -1411,6 +1564,7 @@
       '<button class="btn" data-f data-pc="restart"><span class="ic">↺</span><span class="tx">Início</span></button>' +
       '<button class="btn" data-f data-pc="next"><span class="ic">⏭</span><span class="tx">Próxima' + (S.queue.length ? ' (' + S.queue.length + ')' : '') + '</span></button>' +
       '<span class="p-group"><button class="btn" data-f data-pc="vocal-">−</button><span class="lbl">🎙 Voz <b>' + Math.round(engine.vocal * 100) + '%</b></span><button class="btn" data-f data-pc="vocal+">+</button></span>' +
+      '<span class="p-group"><button class="btn" data-f data-pc="rate-" title="Mais lenta">🐢</button><span class="lbl">⏩ Andamento <b>' + Math.round((video.playbackRate || 1) * 100) + '%</b></span><button class="btn" data-f data-pc="rate+" title="Mais rápida">🐇</button></span>' +
       (engine.canShiftPitch ? '<span class="p-group"><button class="btn" data-f data-pc="pitch-">♭</button><span class="lbl">🎵 Tom <b>' + (engine.semitones > 0 ? '+' : '') + engine.semitones + '</b></span><button class="btn" data-f data-pc="pitch+">♯</button></span>' : '') +
       (lyricsData ? '<span class="p-group"><button class="btn" data-f data-pc="lyr-">−</button><span class="lbl">📝 Letra <b>' + (delay > 0 ? '+' : '') + delay.toFixed(1) + 's</b></span><button class="btn" data-f data-pc="lyr+">+</button><button class="btn" data-f data-pc="syncLyr" title="Aperte OK quando o cantor deveria começar a primeira frase">🎯 Acertar</button><button class="btn" data-f data-pc="lyrAuto" title="Calcular o tempo da letra sozinho">🤖 Auto</button></span>' : '') +
       '<button class="btn" data-f data-pc="channel"><span class="ic">🎧</span><span class="tx">' + ch + '</span></button>' +
@@ -1469,6 +1623,16 @@
         engine.set({ channel: c });
         setMeta(s.id, { channel: c });
         toast(c === 'stereo' ? '🎧 Estéreo' : c === 'left' ? '🎧 Só canal esquerdo (karaokês com voz guia num canal)' : '🎧 Só canal direito');
+        break;
+      }
+      case 'rate-': case 'rate+': {
+        const steps = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2];
+        let i = steps.indexOf(Math.round((video.playbackRate || 1) * 100) / 100);
+        if (i < 0) i = 4;
+        i = Math.max(0, Math.min(steps.length - 1, i + (cmd === 'rate+' ? 1 : -1)));
+        setRate(steps[i]);
+        setMeta(s.id, { rate: steps[i] === 1 ? null : steps[i] });
+        toast('⏩ Andamento ' + Math.round(steps[i] * 100) + '%' + (steps[i] === 1 ? ' (original)' : steps[i] < 1 ? ' · mais lenta, mesmo tom' : ' · mais rápida, mesmo tom'));
         break;
       }
       case 'bg': {
@@ -1702,6 +1866,7 @@
   let scoreTimer = null;
   screens.score = { noAutoFocus: true, onBack() { clearInterval(scoreTimer); S.perf = null; goHome(); return true; } };
   function showScore(item, s, result, perf, record) {
+    BGM.start();
     const p = profileOf(item);
     const el = $('#score');
     const msg = result.score >= 9.5 ? 'Show de bola! Estrela do palco! 🌟' : result.score >= 8.5 ? 'Mandou muito bem! 👏' : result.score >= 7 ? 'Bonito demais! 🎶' : result.score >= 5 ? 'Valeu a coragem! 💪' : 'Bora treinar mais uma? 😅';
@@ -1762,6 +1927,7 @@
   let introTimer = null;
   screens.intro = { noAutoFocus: true, onBack() { clearInterval(introTimer); if (S.introItem) { S.queue.unshift(S.introItem); queueChanged(); } goHome(); return true; } };
   function showIntro(item) {
+    BGM.start();
     const s = S.byId.get(item.songId);
     if (!s) { playNext(); return; }
     const p = profileOf(item);
@@ -1791,6 +1957,7 @@
 
   // ---------------- emojis na tela
   function flyEmoji(e, name) {
+    if (stageBC && !IS_STAGE) stageBC.postMessage({ type: 'emoji', e, name });
     if (current !== 'player' && current !== 'score') return;
     const layer = current === 'player' ? $('#emoji-layer') : document.body;
     const f = document.createElement('div');
@@ -2221,6 +2388,22 @@
     if (current === 'home' || current === 'library') rerender();
   }
 
+  let lyricsWorking = false;
+  async function lyricsWorker() {
+    if (lyricsWorking || !S.settings.autoLyrics) return;
+    lyricsWorking = true;
+    let found = 0;
+    try {
+      for (const so of S.songs.filter(needsLyrics)) {
+        const m = S.meta[so.id] || {};
+        if (m.lyrTried && Date.now() - m.lyrTried < 3 * 86400000) continue; // não achou há pouco: tenta de novo em 3 dias
+        if (await autoLyrics(so, { silent: true, any: true })) found++;
+        await sleep(600);
+      }
+    } finally { lyricsWorking = false; }
+    if (found && ['home', 'library'].indexOf(current) >= 0 && !$('#modals .modal')) rerender();
+  }
+
   async function autoLyricsAll() {
     const list = S.songs.filter(needsLyrics);
     if (!list.length) { toast('Nada para buscar'); return; }
@@ -2294,6 +2477,10 @@
           useLyricsText(String(d.text || ''));
         }
         break;
+      case 'bgm_uploaded':
+        BGM.reset();
+        toast('🎵 Música de intervalo recebida: ' + d.file, 3500);
+        break;
       case 'bg_uploaded':
         PalcoBg.resetCache();
         toast('🖼 Fundo recebido: ' + d.file, 3500);
@@ -2330,8 +2517,8 @@
       last: S.lastScore
     };
   }
-  const publishState = debounce(() => { api.post('/api/state', snapshot()).catch(() => {}); }, 200);
-  setInterval(() => api.post('/api/state', snapshot()).catch(() => {}), 3000);
+  const publishState = debounce(() => { if (!IS_STAGE) api.post('/api/state', snapshot()).catch(() => {}); }, 200);
+  setInterval(() => { if (!IS_STAGE) api.post('/api/state', snapshot()).catch(() => {}); }, 3000);
 
   function publishLibrary() {
     const lib = S.songs.map((s) => ({ id: s.id, t: s.title, a: s.artist, c: s.code, k: s.kind, l: s.lyr ? 1 : 0, f: s.folder }));
@@ -2341,6 +2528,94 @@
 
   async function loadInfo() {
     try { S.info = await api.get('/api/info'); } catch (e) {}
+  }
+
+  // avisa a tela do público 4x por segundo, mesmo com a janela do operador atrás de outra ou minimizada
+  if (stageBC && !IS_STAGE) setInterval(() => {
+    if (current !== 'player' || !S.now) return;
+    const so = S.byId.get(S.now.songId);
+    if (!so) return;
+    const mm = S.meta[so.id] || {}, pp = profileOf(S.now);
+    stageBC.postMessage({ type: 'play', songId: so.id, t: video.currentTime, playing: !video.paused, rate: video.playbackRate || 1,
+      bg: bgOn(so), theme: themeFor(so), lyrics: wantsLyrics(so), lyrDelay: mm.lyrDelay || 0, lyrScale: mm.lyrScale || 1, g: S.settings.lyricsDelay || 0,
+      media: so.type, title: so.title, artist: so.artist, singer: { name: pp.name, emoji: pp.emoji, color: pp.color }, style: [S.settings.lyrSize, S.settings.lyrColor, S.settings.lyrPos] });
+  }, 250);
+  // quando não está tocando, avisa a tela do público o que mostrar
+  if (stageBC && !IS_STAGE) setInterval(() => {
+    if (current === 'player') return;
+    const nx = S.introItem || S.queue[0];
+    const ns = nx && S.byId.get(nx.songId), np = nx && profileOf(nx);
+    stageBC.postMessage({ type: 'idle', screen: current, next: ns ? { title: ns.title, artist: ns.artist, singer: { name: np.name, emoji: np.emoji, color: np.color } } : null,
+      last: current === 'score' ? S.lastScore : null, style: [S.settings.lyrSize, S.settings.lyrColor, S.settings.lyrPos] });
+  }, 700);
+
+  // ================================================================== tela do público (segunda tela)
+  async function stageBoot() {
+    document.body.classList.add('stage', 'kb');
+    await loadInfo();
+    const el = $('#player');
+    el.classList.add('active');
+    $('#pControls').style.display = 'none';
+    $$('.p-top-actions').forEach((x) => { x.style.display = 'none'; });
+    video.muted = true;
+    const idle = document.createElement('div');
+    idle.className = 'stage-idle';
+    el.appendChild(idle);
+    const remote = S.info.remote;
+    if (remote) { $('#qrL').innerHTML = qrImg(remote + '#musicas'); $('#qrR').innerHTML = qrImg(remote + '#reagir'); }
+    let cur = null, msg = null, lyr = null, lastStyle = '';
+    const setStyle = (st) => { const k = st.join(); if (k === lastStyle) return; lastStyle = k; S.settings.lyrSize = st[0]; S.settings.lyrColor = st[1]; S.settings.lyrPos = st[2]; applyLyricStyle(); };
+    const showIdle = (m) => {
+      el.classList.add('stage-waiting');
+      let h = '<div class="si-logo"><img src="/web/icon.png" alt=""><span><b>Palco</b> Karaokê</span></div>';
+      if (m.screen === 'score' && m.last) h += '<div class="si-k">🏆 Nota</div><div class="si-big">' + esc(m.last.emoji + ' ' + m.last.name) + '</div><div class="si-score">' + m.last.score.toFixed(1) + '</div><div class="si-sub">' + esc(m.last.title) + '</div>';
+      else if (m.next) h += '<div class="si-k">' + (m.screen === 'intro' ? 'Agora é a vez de' : 'Próximo na fila') + '</div><div class="si-big">' + esc(m.next.singer.emoji + ' ' + m.next.singer.name) + '</div><div class="si-sub">🎵 ' + esc(m.next.title) + (m.next.artist ? ' — ' + esc(m.next.artist) : '') + '</div>';
+      else h += '<div class="si-k">Bora cantar?</div><div class="si-big">Peça sua música pelo celular 📱</div>';
+      if (remote) h += '<div class="si-qr"><div class="qr">' + qrImg(remote) + '</div><small>Aponte a câmera</small></div>';
+      if (idle._h !== h) { idle.innerHTML = h; idle._h = h; }
+    };
+    stageBC.onmessage = async (ev) => {
+      const m = ev.data || {};
+      if (m.style) setStyle(m.style);
+      if (m.type === 'emoji') { current = 'player'; flyEmoji(m.e, m.name); return; }
+      if (m.type === 'idle') {
+        msg = null;
+        if (cur) { cur = null; video.pause(); video.removeAttribute('src'); video.load(); lyricsView.set(null); PalcoBg.hide($('#palcoBg')); el.classList.remove('palco-bg', 'lyrics-on', 'audio-only'); }
+        showIdle(m);
+        return;
+      }
+      if (m.type !== 'play') return;
+      msg = m;
+      el.classList.remove('stage-waiting');
+      if (m.songId !== cur) {
+        cur = m.songId;
+        lyr = null; lyricsView.set(null); el.classList.remove('lyrics-on');
+        el.classList.toggle('audio-only', m.media === 'audio');
+        $('#aTitle').textContent = m.title; $('#aArtist').textContent = m.artist || '';
+        $('#pTitle').textContent = m.title + (m.artist ? ' — ' + m.artist : '');
+        $('#pSinger').textContent = '🎤 ' + m.singer.name + ' está cantando';
+        $('#pAvatar').outerHTML = avatar(m.singer).replace('class="avatar ', 'id="pAvatar" class="avatar ');
+        el.classList.toggle('palco-bg', !!m.bg);
+        if (m.bg) PalcoBg.render($('#palcoBg'), m.theme); else PalcoBg.hide($('#palcoBg'));
+        video.src = '/media/' + encodeURIComponent(m.songId);
+        el.classList.remove('idle'); setTimeout(() => el.classList.add('idle'), 6000);
+        if (m.lyrics) {
+          let txt = await store.loadText('lrc_' + m.songId);
+          if (!txt) txt = await api.text('/api/sidecar/' + encodeURIComponent(m.songId)).catch(() => null);
+          if (txt && Lyrics.isSynced(txt) && cur === m.songId) { lyr = Lyrics.parseLRC(txt); lyricsView.set(lyr); el.classList.add('lyrics-on'); }
+        }
+      }
+      if (video.playbackRate !== m.rate) video.playbackRate = m.rate;
+      if (Math.abs(video.currentTime - m.t) > 0.35) video.currentTime = m.t;
+      if (m.playing && video.paused) video.play().catch(() => {});
+      if (!m.playing && !video.paused) video.pause();
+    };
+    (function stageLoop() {
+      requestAnimationFrame(stageLoop);
+      if (lyr && msg) lyricsView.update((video.currentTime - (msg.lyrDelay + msg.g)) * (msg.lyrScale || 1) + (lyr.offset || 0));
+    })();
+    el.addEventListener('dblclick', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
+    showIdle({ screen: 'home' });
   }
 
   // ================================================================== chamadas do Android
@@ -2380,11 +2655,14 @@
 
   // ================================================================== início
   async function boot() {
+    if (IS_STAGE) { if (stageBC) stageBoot(); else document.body.innerHTML = '<p style="padding:2rem">Este navegador não suporta a tela do público.</p>'; return; }
     if (IS_TV) document.body.classList.add('kb', 'tv');
     const [settings, profiles, meta, ranking, history, queue, hidden] = await Promise.all([
       store.load('settings', {}), store.load('profiles', []), store.load('meta', {}),
       store.load('ranking', []), store.load('history', []), store.load('queue', []), store.load('hidden', null)
     ]);
+    S.playlists = (await store.load('playlists', [])) || [];
+    applyLyricStyle();
     // versões antigas ocultavam pastas inteiras; agora a biblioteca é só das pastas escolhidas
     if (hidden && hidden.songs) S.hidden = { songs: hidden.songs, folders: [] };
     if (hidden && hidden.folders && hidden.folders.length) { S.hidden.songs = {}; saveHidden(); }
@@ -2395,6 +2673,8 @@
     show('home');
     loadThumbs();
     setTimeout(checkOrderAll, 4000);
+    setTimeout(lyricsWorker, 6000);
+    setInterval(lyricsWorker, 300000);
     setTimeout(alignWorker, 9000);
     setInterval(alignWorker, 60000);
     pollEvents();
@@ -2402,6 +2682,6 @@
     setInterval(autoRefreshLibrary, 15000);
     if (S.settings.useMic && !IS_TV) enableMic().then((ok) => { if (!ok) { S.settings.useMic = false; saveSettings(); } });
   }
-  if (params.get('debug')) window.__palco = { autoAlign, estimateStart, audioEnvelope, parseName, S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
+  if (params.get('debug')) window.__palco = { BGM, autoAlign, estimateStart, audioEnvelope, parseName, S, engine, video, startItem, playerCmd, lyricsView, get scorer() { return scorer; } };
   boot();
 })();

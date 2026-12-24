@@ -120,6 +120,7 @@
         <button class="btn" data-c="next">⏭ Próxima</button>
       </div>
       <div class="ctl-row"><button class="btn sm" data-c="vocal-">−</button><span class="lbl">🎙 Voz original <b id="vocV">—</b></span><button class="btn sm" data-c="vocal+">+</button></div>
+      <div class="ctl-row"><button class="btn sm" data-c="rate-">🐢</button><span class="lbl">⏩ Andamento</span><button class="btn sm" data-c="rate+">🐇</button></div>
       <div class="ctl-row" id="pitchRow"><button class="btn sm" data-c="pitch-">♭</button><span class="lbl">🎵 Tom <b id="pitV">0</b></span><button class="btn sm" data-c="pitch+">♯</button></div>
       <div class="ctl-row"><button class="btn sm" data-c="seek-">⏪ 10s</button><button class="btn sm" data-c="channel">🎧 Canal</button><button class="btn sm" data-c="bg">🖼 Fundo</button><button class="btn sm" data-c="seek+">10s ⏩</button></div>
       <div class="grid2" style="margin:6px 0 10px"><button class="btn" data-c="syncLyr">🎯 Acertar letra</button><button class="btn p" data-c="syncTap">✋ Agora!</button></div>
@@ -145,6 +146,11 @@
       <div style="font-size:32px">🖼</div>
       <p class="muted" style="margin:6px 0 12px">Fundos para o modo “Fundo do Palco”: fotos (JPG, PNG) ou vídeos curtos (MP4). Na TV, escolha Ajustes → Tema do fundo → Minhas fotos.</p>
       <label class="btn" style="display:inline-flex">Enviar fundos<input type="file" id="bgfiles" multiple accept="image/*,video/mp4,video/webm" class="hidden"></label>
+    </div>
+    <div class="drop" style="padding:18px 16px">
+      <div style="font-size:32px">🎵</div>
+      <p class="muted" style="margin:6px 0 12px">Música de intervalo: toca baixinho enquanto chama o próximo cantor e na tela da nota (MP3, M4A…).</p>
+      <label class="btn" style="display:inline-flex">Enviar música de intervalo<input type="file" id="bgmfiles" multiple accept="audio/*" class="hidden"></label>
     </div>
     <p class="muted" style="font-size:13px">Música normal vira karaokê sozinha: a voz é removida na hora e o Palco busca a letra sincronizada na internet.</p>
     <div class="list" id="uploads"></div>
@@ -344,6 +350,11 @@
     e.target.value = '';
     for (const f of files) await upload(f);
   });
+  $('#bgmfiles').addEventListener('change', async (e) => {
+    const files = Array.prototype.slice.call(e.target.files || []);
+    e.target.value = '';
+    for (const f of files) await upload(f, 'intervalo');
+  });
   $('#bgfiles').addEventListener('change', async (e) => {
     const files = Array.prototype.slice.call(e.target.files || []);
     e.target.value = '';
@@ -360,7 +371,7 @@
       x.open('POST', '/api/remote/upload?name=' + encodeURIComponent(f.name) + (kind ? '&kind=' + kind : ''));
       x.upload.onprogress = (ev) => { if (ev.lengthComputable) { const p = ev.loaded / ev.total * 100; bar.style.width = p + '%'; st.textContent = Math.round(p) + '% · ' + (ev.loaded / 1048576).toFixed(1) + ' de ' + (ev.total / 1048576).toFixed(1) + ' MB'; } };
       x.onload = () => {
-        if (x.status === 200) { bar.style.width = '100%'; st.textContent = kind ? '✅ Fundo recebido pela TV' : '✅ Recebido pela TV'; if (!kind) setTimeout(loadLib, 2500); }
+        if (x.status === 200) { bar.style.width = '100%'; st.textContent = kind === 'fundo' ? '✅ Fundo recebido pela TV' : kind === 'intervalo' ? '✅ Música de intervalo recebida' : '✅ Recebido pela TV'; if (!kind) setTimeout(loadLib, 2500); }
         else { let m = 'Erro'; try { m = JSON.parse(x.responseText).error; } catch (e) {} st.textContent = '❌ ' + m; }
         resolve();
       };
